@@ -1,5 +1,6 @@
 import { voiced, PhraseDetector } from './acoustic.js'
-import { normalize, intent } from './session.js'
+import { normalize, intent, nearWake } from './session.js'
+import { config } from './config.js'
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 async function download(signal, accent) {
@@ -84,7 +85,7 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
     channelCountMode: 'explicit',
   }))
   source.connect(high).connect(low).connect(capture).connect(ctx.destination)
-  const rate = ctx.sampleRate
+  const rate = 16000
   const full = new model.KaldiRecognizer(rate)
   const commands = new model.KaldiRecognizer(
     rate,
@@ -149,7 +150,7 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
       const words = pending[0]
       const end = words.at(-1).end
       if (
-        grammarFrames / 10 < end + 1.35 &&
+        Math.max(grammarFrames, processed - 5) / 10 < end + 1.35 &&
         (hints.at(-1)?.end ?? -1) < end - 0.08
       )
         return
@@ -176,6 +177,7 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
   full.on('partialresult', (e) => {
     processed++
     onPartial(e.result.partial, clock(processed / 10))
+    drain()
   })
   full.on('result', (e) => {
     processed++
@@ -185,6 +187,16 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
   capture.port.onmessage = ({ data }) => {
     if (run.abort.signal.aborted) return
     frames++
+    // Worklet packets are 100 ms at the actual hardware/context rate.
+    // All recognition, voicing and enrollment use a consistent 16 kHz.
+    if (data.length !== 1600) {
+      const input = data
+      data = Float32Array.from({ length: 1600 }, (_, i) => {
+        const x = i * input.length / 1600
+        const k = Math.floor(x)
+        return input[k] + (input[Math.min(k + 1, input.length - 1)] - input[k]) * (x - k)
+      })
+    }
     let energy = 0
     for (const v of data) energy += v * v
     const rms = Math.sqrt(energy / data.length)
@@ -228,13 +240,15 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
 
 export function grammar(name, alias) {
   const wake = normalize(name)
+  const names = [wake, normalize(alias)].filter(Boolean)
   return [
     ...new Set(
       [
-        wake,
-        alias,
-        wake + ' bulb on',
-        wake + ' bulb off',
+        ...names.flatMap((n) => [
+          n, 'hey ' + n, n + ' bulb on', n + ' bulb off',
+          n + ' turn on the light', n + ' turn off the light',
+          'hey ' + n + ' bulb on', 'hey ' + n + ' bulb off',
+        ]),
         'bulb on',
         'bulb off',
         'light on',
@@ -242,6 +256,8 @@ export function grammar(name, alias) {
         'lights on',
         'lights off',
         'turn on the light',
+        'turn off the light',
+        'switch on the bulb',
         'switch off the bulb',
         wake + ' how are you',
         'do not',
@@ -264,19 +280,6 @@ export function blocked(words, hints) {
     (/\boff$/.test(text) && /\bon$/.test(candidate))
   )
 }
-function nearName(a, b) {
-  if (
-    !a ||
-    !b ||
-    Math.min(a.length, b.length) < 5 ||
-    a.slice(0, 3) !== b.slice(0, 3)
-  )
-    return false
-  if (a.startsWith(b) || b.startsWith(a)) return false
-  let i = 0
-  while (i < a.length && a[i] === b[i]) i++
-  return i >= Math.max(a.length, b.length) - 2
-}
 export function reconcile(words, hints, name = '', alias = '') {
   const supported = words.map((w) => {
     const peer = hints.find(
@@ -295,8 +298,8 @@ export function reconcile(words, hints, name = '', alias = '') {
     if (
       prefix.length === 1 &&
       hints[offset]?.word === prefix[0] &&
-      hints[offset].conf >= 0.94 &&
-      nearName(words[offset]?.word, prefix[0]) &&
+      hints[offset].conf >= 0.8 &&
+      nearWake(words[offset]?.word, prefix[0]) &&
       Math.abs(words[offset].end - hints[offset].end) < 0.14
     ) {
       supported[offset] = {
@@ -307,7 +310,8 @@ export function reconcile(words, hints, name = '', alias = '') {
     }
   }
   const prefix = prefixes.find((p) =>
-    p.every((word, i) => supported[i + offset]?.word === word),
+    p.every((word, i) => nearWake(supported[i + offset]?.word, word)) &&
+    supported.slice(offset, offset + p.length).reduce((sum, w) => sum + w.conf, 0) / p.length >= config.wakeConfidence,
   )
   const n = prefix ? prefix.length + offset : 0
   const body = supported.slice(n)

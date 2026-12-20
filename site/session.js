@@ -33,6 +33,31 @@ export function sentence(text) {
   return words[0].toUpperCase() + words.slice(1) + (question ? '?' : '.')
 }
 
+// Normalized edit similarity is a heuristic, not a calibrated audio probability.
+export function similarity(a, b) {
+  if (!a || !b) return 0
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i)
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i]
+    for (let j = 1; j <= b.length; j++)
+      next[j] = Math.min(next[j - 1] + 1, row[j] + 1,
+        row[j - 1] + Number(a[i - 1] !== b[j - 1]))
+    row = next
+  }
+  return 1 - row[b.length] / Math.max(a.length, b.length)
+}
+// Match complete words, not arbitrary substrings. Very short names and
+// common prefixes of longer words are unsafe for fuzzy activation.
+export function nearWake(heard, target) {
+  if (!heard || !target) return false
+  if (heard === target) return true
+  if (target.length < 4 || heard.length < 3 ||
+      heard.slice(0, 2) !== target.slice(0, 2) ||
+      heard.startsWith(target) ||
+      Math.abs(heard.length - target.length) > Math.ceil(target.length / 2))
+    return false
+  return similarity(heard, target) >= config.wakeSimilarity
+}
 const score = (words) =>
   words.reduce((sum, w) => sum + w.conf, 0) / words.length
 // All times are monotonic seconds on the captured PCM timeline.
@@ -40,7 +65,7 @@ const score = (words) =>
 // decoder result is eligible only if its first word really began in time.
 export class Session {
   constructor(name, emit, alias = '') {
-    this.names = [normalize(name), alias]
+    this.names = [normalize(name), normalize(alias)]
       .filter(Boolean)
       .map((n) => n.split(' '))
     this.emit = emit
@@ -77,7 +102,7 @@ export class Session {
     for (const name of this.names) {
       for (const offset of new Set([0, prefix])) {
         if (
-          name.every((word, i) => words[i + offset]?.word === word) &&
+          name.every((word, i) => nearWake(words[i + offset]?.word, word)) &&
           score(words.slice(offset, offset + name.length)) >=
             config.wakeConfidence
         ) {

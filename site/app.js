@@ -371,7 +371,12 @@ async function start() {
   $('mic').setAttribute('aria-pressed', 'true')
   show('PERMISSION_REQUIRED')
   try {
-    run.ctx = new AudioContext({ sampleRate: 16000 })
+    try {
+      run.ctx = new AudioContext({ sampleRate: 16000 })
+    } catch (error) {
+      if (error.name !== 'NotSupportedError') throw error
+      run.ctx = new AudioContext()
+    }
     await run.ctx.resume()
     if (current !== run) return
     if (navigator.locks) {
@@ -389,15 +394,22 @@ async function start() {
     }
     if (current !== run) return
     const { echoCancellation, noiseSuppression, autoGainControl } = config
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        ...(device ? { deviceId: { exact: device } } : {}),
-        channelCount: 1,
-        echoCancellation,
-        noiseSuppression,
-        autoGainControl,
-      },
-    })
+    const audio = { channelCount: 1, echoCancellation, noiseSuppression, autoGainControl }
+    let stream
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { ...audio, ...(device ? { deviceId: { exact: device } } : {}) },
+      })
+    } catch (error) {
+      if (!device || !['OverconstrainedError', 'NotFoundError'].includes(error.name) || current !== run)
+        throw error
+      stream = await navigator.mediaDevices.getUserMedia({ audio })
+      if (current === run) {
+        device = ''
+        save()
+        $('notice').textContent = 'Saved microphone unavailable. Using system default.'
+      }
+    }
     if (current !== run) return stream.getTracks().forEach((t) => t.stop())
     run.stream = stream
     run.input = stream.getAudioTracks()[0].label || 'Microphone'
