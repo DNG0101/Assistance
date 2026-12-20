@@ -3,7 +3,7 @@ from fetch import recording
 recording()
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from threading import Thread
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
 from audio import synth
 import os, time
 
@@ -114,9 +114,8 @@ with sync_playwright() as p:
             if final:
                 page.wait_for_selector("#storeVoice", timeout=6000)
             else:
-                page.wait_for_function(
-                    "n => document.querySelector('#heard').textContent.startsWith(n + ' of ')",
-                    arg=expected, timeout=6000,
+                expect(page.locator("#heard")).to_contain_text(
+                    f"{expected} of ", timeout=6000
                 )
             page.wait_for_timeout(550)
             print("Enrollment", page.inner_text("#heard"))
