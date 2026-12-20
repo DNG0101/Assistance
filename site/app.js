@@ -525,6 +525,7 @@ function beginTraining(learning, bulbTraining = false) {
   $('storeVoice').hidden = $('teach').hidden = true
   current.training = true
   current.cutoff = current.now
+  current.resetDetector()
   current.samples = []
   $('count').textContent = ''
   $('test').hidden = $('accept').hidden = true
@@ -547,6 +548,7 @@ $('finish').onclick = () => {
   current.patterns = []
   $('teach').hidden = false
   current.cutoff = current.now
+  current.resetDetector()
   current.pending = 0
   current.session = session(current)
   $('training').hidden = true

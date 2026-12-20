@@ -106,9 +106,19 @@ with sync_playwright() as p:
     page.click("#teach")
 
     def capture(word, count):
+        # Wait for the actual capture before switching command classes.
         for attempt in range(count):
             page.evaluate(f"play('../.cache/{word}.wav')")
-            page.wait_for_timeout(1850)
+            expected = attempt + 1 + (3 if word == "Bulb-off" else 0)
+            final = expected == (3 if word == "Alexa" else 6)
+            if final:
+                page.wait_for_selector("#storeVoice", timeout=6000)
+            else:
+                page.wait_for_function(
+                    "n => document.querySelector('#heard').textContent.startsWith(n + ' of ')",
+                    arg=expected, timeout=6000,
+                )
+            page.wait_for_timeout(550)
             print("Enrollment", page.inner_text("#heard"))
 
     capture("Alexa", 3)

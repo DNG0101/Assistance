@@ -91,8 +91,9 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
     JSON.stringify(grammar(run.name, run.alias)),
   )
   const detector = new PhraseDetector()
+  run.resetDetector = () => detector.reset()
   const pending = []
-  const ratio = run.pitch ? 1600 / 1380 : 1
+  const ratio = run.pitch ? 1600 / 1455 : 1
   let grammarFrames = 0
   let floor = 0.001,
     frames = 0,
@@ -127,7 +128,7 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
     const input =
       ratio === 1
         ? packet.data
-        : Float32Array.from({ length: 1380 }, (_, i) => {
+        : Float32Array.from({ length: 1455 }, (_, i) => {
             const x = i * ratio,
               k = Math.floor(x)
             return (
@@ -332,7 +333,19 @@ export function reconcile(words, hints, name = '', alias = '') {
       )
     )
       return supported
-    if (body.length === 1 && body[0].conf > 0.65) return supported
+    if (body.length === 1) {
+      // The open decoder can merge both syllables into one noun. Only
+      // recover it with strong, time-aligned evidence for BOTH words.
+      const token = body[0]
+      const fused = hintBody[0].word === 'bulb' &&
+        hintBody.every(w => w.conf >= 0.94 && w.end - w.start >= 0.14) &&
+        token.end - token.start >= 0.42 &&
+        Math.abs(token.start - hintBody[0].start) <= 0.13 &&
+        Math.abs(token.end - hintBody[1].end) <= 0.15 &&
+        token.word === (hintBody[1].word === 'on' ? 'bone' : 'both')
+      if (!fused && (token.conf > 0.65 || /^(bulb|lights?|on|off)$/.test(token.word)))
+        return supported
+    }
     if (
       body.length === 2 &&
       !body.some((w) => hintBody.some((h) => h.word === w.word)) &&

@@ -95,16 +95,16 @@ export class PhraseDetector {
   }
   add(packet, t, above, voice) {
     if (above) {
-      if (!this.frames.length) this.start = t - 0.1
+      if (!this.frames.length) this.start = Math.round(t * 10 - 1) / 10
       if (voice) this.voicedFrames++
       this.gap = 0
     } else if (!this.frames.length) return
     else this.gap++
-    if (this.frames.length < 130) this.frames.push(...features(packet))
+    if (this.frames.length < 150) this.frames.push(...features(packet))
     if (this.gap < 5) return
-    const end = t - 0.5
+    const end = Math.round(t * 10 - 5) / 10
     const result =
-      this.voicedFrames >= 2 && end - this.start <= 2.5
+      this.voicedFrames >= 2 && Math.round((end - this.start) * 10) <= 25
         ? { sample: this.frames.slice(0, -25), start: this.start, end }
         : null
     this.reset()

@@ -343,3 +343,26 @@ test('optional alias and normalization are safe when omitted', () => {
   assert.ok(grammar('Nova').includes('nova bulb on'))
   assert.ok(grammar('Nova', null).includes('hey nova'))
 })
+
+test('a fused recognition requires matching polarity, time and a strong grammar', () => {
+  for (const [token, action] of [['bone', 'on'], ['both', 'off']]) {
+    const words = [{ word: token, start: 0, end: 0.7, conf: 1 }]
+    const hints = timed('bulb ' + action)
+    assert.deepEqual(reconcile(words, hints), hints)
+    assert.deepEqual(reconcile(words, timed('bulb ' + action, 0.8)), words)
+    assert.deepEqual(reconcile(words, timed(action === 'on' ? 'bulb off' : 'bulb on')), words)
+    assert.deepEqual(reconcile(words, []), words)
+    const noun = [{ ...words[0], word: 'bulb', conf: 0.5 }]
+    assert.deepEqual(reconcile(noun, hints).map(w => w.word), ["bulb"])
+  }
+})
+
+test('training retains the first packet and all 125 features at the maximum duration', () => {
+  const det = new PhraseDetector()
+  const pcm = new Float32Array(1600)
+  let phrase
+  for (let i = 1; i <= 30; i++)
+    phrase = det.add(pcm, (23 + i) / 10, i <= 25, i <= 25)
+  assert.equal(phrase.start, 2.3)
+  assert.equal(phrase.sample.length, 125)
+})
