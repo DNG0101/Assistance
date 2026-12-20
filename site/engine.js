@@ -1,6 +1,5 @@
 import { voiced, PhraseDetector } from './acoustic.js'
-import { normalize, intent, nearWake } from './session.js'
-import { config } from './config.js'
+import { normalize, intent, nearWake, wakePrefix } from './session.js'
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 async function download(signal, accent) {
@@ -203,7 +202,7 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
     floor = Math.min(0.008, floor + (rms - floor) * (rms < floor ? 0.1 : 0.003))
     const speech = rms > 0.00035 && voiced(data)
     const above =
-      rms > Math.max(0.00045, floor * 1.55) || (speech && rms > floor * 1.08)
+      rms > Math.max(0.00045, floor * 1.55) || (speech && rms > Math.max(0.00035, floor * 0.95))
     if (run.learning || run.profile?.length || run.controls) {
       const phrase = detector.add(data, frames / 10, above, speech)
       if (phrase && phrase.start >= run.cutoff) run.onPhrase(phrase)
@@ -225,8 +224,8 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
       return
     }
     pre.push({ index: frames - 1, data })
-    if (pre.length > 6) pre.shift()
-    if (above) tail = 25
+    if (pre.length > 8) pre.shift()
+    if (above) tail = 30
     if (tail > 0) {
       tail--
       while (pre.length && !run.abort.signal.aborted) send(pre.shift())
@@ -238,7 +237,7 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
   capture.onprocessorerror = fail
 }
 
-export function grammar(name, alias) {
+export function grammar(name, alias = '') {
   const wake = normalize(name)
   const names = [wake, normalize(alias)].filter(Boolean)
   return [
@@ -290,7 +289,7 @@ export function reconcile(words, hints, name = '', alias = '') {
       : w
   })
   if (!hints.length || !words.length) return supported
-  const prefixes = [normalize(name), alias]
+  const prefixes = [normalize(name), normalize(alias)]
     .filter(Boolean)
     .map((n) => n.split(' '))
   const offset = words[0].word === 'hey' ? 1 : 0
@@ -309,11 +308,7 @@ export function reconcile(words, hints, name = '', alias = '') {
       }
     }
   }
-  const prefix = prefixes.find((p) =>
-    p.every((word, i) => nearWake(supported[i + offset]?.word, word)) &&
-    supported.slice(offset, offset + p.length).reduce((sum, w) => sum + w.conf, 0) / p.length >= config.wakeConfidence,
-  )
-  const n = prefix ? prefix.length + offset : 0
+  const n = wakePrefix(supported, prefixes)
   const body = supported.slice(n)
   const hintBody = hints.filter(
     (w) => !n || w.start >= supported[n - 1].end - 0.09,

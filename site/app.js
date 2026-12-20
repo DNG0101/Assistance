@@ -1,6 +1,6 @@
 import { distance, matches, classify, validProfile } from './acoustic.js'
 import { config } from './config.js'
-import { cleanName, normalize, Session } from './session.js'
+import { cleanName, normalize, Session, wakePrefix } from './session.js'
 import { load, connect, reconcile, blocked } from './engine.js'
 
 const $ = (id) => document.getElementById(id)
@@ -250,6 +250,10 @@ function listen(run, fail) {
         return
       }
       run.session.tick(now)
+      if (!left && run.partial && now - (run.lastPartialAt ?? 0) > 3) {
+        run.partial = ''
+        if (run.session.state === 'STANDBY') show('STANDBY')
+      }
       $('count').textContent = left ? Math.ceil(left) + ' s' : ''
       if (
         left &&
@@ -332,7 +336,16 @@ function listen(run, fail) {
       )
         return
       run.partial = partial
+      run.lastPartialAt = run.now
       if (run.session.remaining(t) || run.pending >= t) run.pending = t + 2
+      // Immediate feedback is provisional: only final words can activate
+      // the session or change the bulb/notes.
+      if (run.session.state === 'STANDBY') {
+        const words = normalize(partial).split(' ').filter(Boolean)
+          .map((word, i) => ({ word, conf: 1, start: i, end: i + 1 }))
+        if (wakePrefix(words, run.session.names))
+          $('help').textContent = 'Possible wake word heard — confirming…'
+      }
     },
     fail,
   )
@@ -540,9 +553,12 @@ $('finish').onclick = () => {
   $('test').hidden = false
 }
 $('accept').onclick = () => {
-  alias = current.alias = current.candidate
+  if (!current?.candidate) return
+  alias = current.candidate
   save()
-  $('finish').click()
+  // The grammar is constructed at startup; rebuild it with the saved alias.
+  stop()
+  start()
 }
 $('storeVoice').onclick = () => {
   if (

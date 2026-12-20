@@ -1,7 +1,7 @@
 import { config } from './config.js'
 
-export const normalize = (text) =>
-  text
+export const normalize = (text = '') =>
+  String(text ?? '')
     .toLowerCase()
     .replace(/[^a-z' ]/g, ' ')
     .trim()
@@ -60,6 +60,36 @@ export function nearWake(heard, target) {
 }
 const score = (words) =>
   words.reduce((sum, w) => sum + w.conf, 0) / words.length
+// Prefer an exact multiword name or alias over any fuzzy single-word
+// match. Recognize split dictionary tokens (e.g. "a lexa") without
+// accepting arbitrary words merely because they contain the name.
+export function wakePrefix(words, names) {
+  if (!words?.length) return 0
+  const offsets = words[0].word === 'hey' ? [1, 0] : [0]
+  let exact = 0, fuzzy = 0
+  for (const name of names) {
+    for (const offset of offsets) {
+      const part = words.slice(offset, offset + name.length)
+      if (part.length === name.length && score(part) >= config.wakeConfidence) {
+        if (name.every((w, i) => part[i].word === w))
+          exact = Math.max(exact, offset + part.length)
+        else if (name.every((w, i) => nearWake(part[i].word, w)))
+          fuzzy = Math.max(fuzzy, offset + part.length)
+      }
+      if (name.length === 1 && name[0].length >= 5) {
+        for (const length of [2, 3]) {
+          const split = words.slice(offset, offset + length)
+          if (split.length === length &&
+              split.map(w => w.word).join('') === name[0] &&
+              score(split) >= config.wakeConfidence &&
+              split.every((w, i) => !i || w.start - split[i-1].end <= 0.35))
+            exact = Math.max(exact, offset + length)
+        }
+      }
+    }
+  }
+  return exact || fuzzy
+}
 // All times are monotonic seconds on the captured PCM timeline.
 // Preserve the last deadline even after the UI has timed out. A late
 // decoder result is eligible only if its first word really began in time.
@@ -93,25 +123,17 @@ export class Session {
   }
   final(words, options = {}) {
     if (!words?.length) return
+    // A delayed decoder must not merge speech across a real ten-second pause.
+    const gap = words.findIndex((w, i) => i > 0 && w.start - words[i-1].end >= config.silenceSeconds)
+    if (gap > 0) {
+      this.final(words.slice(0, gap), options)
+      return this.final(words.slice(gap), options)
+    }
     const end = words.at(-1).end
     if (end <= this.lastEnd) return
     this.lastEnd = end
     const start = words[0].start
-    const prefix = words[0].word === 'hey' ? 1 : 0
-    let count = 0
-    for (const name of this.names) {
-      for (const offset of new Set([0, prefix])) {
-        if (
-          name.every((word, i) => nearWake(words[i + offset]?.word, word)) &&
-          score(words.slice(offset, offset + name.length)) >=
-            config.wakeConfidence
-        ) {
-          count = offset + name.length
-          break
-        }
-      }
-      if (count) break
-    }
+    const count = wakePrefix(words, this.names)
     if (!count && start >= this.deadline) return 'Waiting for wake word'
     if (count) {
       this.set('WAKE_WORD_DETECTED')

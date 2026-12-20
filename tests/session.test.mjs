@@ -314,3 +314,32 @@ test('fuzzy wake does not enable contradictory command', () => {
   s.final(timed('alxza bulb on', 0.5), { blocked: true })
   assert.equal(power(), false)
 })
+
+test('exact aliases take precedence over fuzzy single-word prefixes', () => {
+  const h = harness('Jarvis', 'jar vis')
+  h.say('jar vis bulb on', 0, 1, 0.5)
+  assert.equal(h.power(), true)
+  assert.deepEqual(h.notes, [])
+  const words = timed('jar vis bulb off', 0.5)
+  assert.deepEqual(reconcile(words, [], 'Jarvis', 'jar vis'), words)
+})
+test('split wake word is recognized and stripped from the command', () => {
+  const h = harness()
+  h.say('a lexa bulb on', 0, 1, 0.5)
+  assert.equal(h.power(), true)
+  h.say('al exa how are you', 3, 1, 0.5)
+  assert.deepEqual(h.notes, ['How are you?'])
+})
+test('decoder results separated by ten seconds cannot bypass the wake window', () => {
+  const h = harness()
+  h.s.final([
+    {word:'alexa',start:0,end:1,conf:1},
+    {word:'bulb',start:11,end:11.4,conf:1},
+    {word:'on',start:11.4,end:11.8,conf:1},
+  ])
+  assert.equal(h.power(), false)
+})
+test('optional alias and normalization are safe when omitted', () => {
+  assert.ok(grammar('Nova').includes('nova bulb on'))
+  assert.ok(grammar('Nova', null).includes('hey nova'))
+})
