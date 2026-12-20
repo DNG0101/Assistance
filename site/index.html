@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; connect-src 'self' blob:; worker-src 'self'; script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Assistance · Personal voice assistant</title>
+    <link rel="icon" href="icon.svg" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <header>
+      <strong><img src="icon.svg" alt="" width="34" />Assistance</strong
+      ><span>On this device</span>
+    </header>
+    <main>
+      <form id="setup" hidden>
+        <svg class="wave" viewBox="0 0 360 88" aria-hidden="true">
+          <defs>
+            <linearGradient id="ink">
+              <stop stop-color="#76dfbc" />
+              <stop offset=".53" stop-color="#008b79" />
+              <stop offset="1" stop-color="#6a96fb" />
+            </linearGradient>
+          </defs>
+          <path
+            stroke="url(#ink)"
+            stroke-width="6"
+            stroke-linecap="round"
+            d="M5 44v1m10 -3v4M25 39v10M35 35v18M45 30v28M55 36v16M65 39v10M75 35v18M85 28v32M95 20v48M105 10v68M115 18v52M125 30v28M135 38v12M145 35v18M155 26v36M165 15v58M175 5v78M185 12v64M195 22v44M205 28v32M215 37v14M225 40v8M235 33v22M245 23v42M255 16v56M265 24v40M275 30v28M285 35v18M295 39v10M305 37v14M315 33v22M325 38v12M335 41v6M345 42v4M355 44v1"
+          />
+        </svg>
+        <h1>What would you like to call your assistant?</h1>
+        <p>Say this name before a note or a light command.</p>
+        <label for="name">Assistant name</label>
+        <input
+          id="name"
+          required
+          maxlength="40"
+          placeholder="Try Alexa, Jarvis or Friday"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <p id="invalid" role="alert"></p>
+        <button class="primary">
+          Save and Continue <span aria-hidden="true">→</span>
+        </button>
+        <small
+          >Next, allow microphone access. The first download is about 46 MB.
+          Your voice stays on this device.</small
+        >
+        <button type="button" id="cancel" hidden>Cancel</button>
+      </form>
+      <section id="desk" hidden>
+        <div class="top">
+          <h1 id="title"></h1>
+          <button id="rename">Change name</button>
+        </div>
+        <div class="grid">
+          <article class="listen">
+            <button id="mic" aria-label="Start microphone">
+              <svg
+                viewBox="0 0 36 36"
+                width="38"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+                stroke-linecap="round"
+              >
+                <rect x="13" y="3" width="10" height="19" rx="5" />
+                <path d="M8 17a10 10 0 0020 0M18 27v6M13 33h10" />
+              </svg>
+            </button>
+            <h2 id="status" role="status"></h2>
+            <p id="help"></p>
+            <meter
+              id="level"
+              aria-label="Microphone level"
+              min="0"
+              max="1"
+              value="0"
+            ></meter>
+            <output id="count"></output>
+            <button id="test" hidden>Test my wake word</button>
+            <div id="training" hidden>
+              <p id="heard"></p>
+              <button id="accept" hidden>Use this pronunciation</button>
+              <button id="finish">Done</button>
+            </div>
+          </article>
+          <article class="lamp">
+            <svg viewBox="0 0 160 200" width="145" aria-hidden="true">
+              <defs>
+                <radialGradient id="glass" cx=".35" cy=".3" r=".72">
+                  <stop stop-color="#fff" stop-opacity=".8" />
+                  <stop offset=".67" stop-color="#bfd2d6" stop-opacity=".32" />
+                  <stop offset="1" stop-color="#89979d" stop-opacity=".65" />
+                </radialGradient>
+                <radialGradient id="gold">
+                  <stop stop-color="#fffde0" />
+                  <stop offset=".58" stop-color="#ffdf75" />
+                  <stop offset="1" stop-color="#ffb632" />
+                </radialGradient>
+                <linearGradient id="cap">
+                  <stop stop-color="#475965" />
+                  <stop offset=".38" stop-color="#eee" />
+                  <stop offset=".8" stop-color="#657981" />
+                  <stop offset="1" stop-color="#374954" />
+                </linearGradient>
+                <path
+                  id="shape"
+                  d="M55 140C55 116 23 110 23 66a57 57 0 01114 0c0 44-32 50-32 74Z"
+                />
+              </defs>
+              <use href="#shape" fill="url(#glass)" stroke="#9caeb4" />
+              <use id="glow" href="#shape" fill="url(#gold)" />
+              <path
+                d="M38 57Q42 32 68 24"
+                stroke="white"
+                opacity=".85"
+                stroke-width="7"
+                fill="none"
+                stroke-linecap="round"
+              />
+              <path
+                d="M71 141L56 74M89 141L104 74"
+                stroke="#85929a"
+                stroke-width="3"
+              />
+              <path
+                id="coil"
+                d="M56 74l8 9 8-9 8 9 8-9 8 9 8-9"
+                stroke-width="3"
+                fill="none"
+              />
+              <rect
+                x="67"
+                y="168"
+                width="26"
+                height="18"
+                rx="8"
+                fill="#37434c"
+              />
+              <rect
+                x="55"
+                y="135"
+                width="50"
+                height="42"
+                rx="10"
+                fill="url(#cap)"
+              />
+              <path
+                d="M55 145l50-4m-50 14 50-4m-50 14 50-4m-46 14 42-4"
+                stroke="#384950"
+                stroke-width="3"
+              />
+            </svg>
+            <h2>Bulb <output id="power">OFF</output></h2>
+            <p>Say “bulb on” or “bulb off”</p>
+          </article>
+        </div>
+        <article class="notes">
+          <div class="top">
+            <label for="text">Transcript</label>
+            <div>
+              <button id="copy">Copy</button><button id="clear">Clear</button>
+            </div>
+          </div>
+          <textarea
+            id="text"
+            rows="5"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="Your words will appear here. You can edit them anytime."
+          ></textarea>
+        </article>
+        <footer>
+          <small id="storage">Notes disappear on refresh.</small
+          ><button id="reset">Forget preferences</button>
+        </footer>
+      </section>
+      <p role="alert" id="notice"></p>
+    </main>
+  </body>
+</html>
