@@ -155,3 +155,131 @@ test('eight synthetic hours of standby and repeated sessions', () => {
   assert.deepEqual(notes, [])
   assert.equal(s.state, 'STANDBY')
 })
+
+import { blocked, grammar } from '../site/engine.js'
+import {
+  classify,
+  matches,
+  distance,
+  PhraseDetector,
+  validProfile,
+  voiced,
+} from '../site/acoustic.js'
+
+const timed = (text, conf = 1) =>
+  text
+    .split(' ')
+    .map((word, i) => ({ word, start: i * 0.35, end: (i + 1) * 0.35, conf }))
+test('grammar repairs a misheard short command only when time aligned', () => {
+  const { s, say, power } = harness()
+  say('alexa bulb on', 0, 0.2)
+  const words = timed('well bob').map((w) => ({
+    ...w,
+    start: w.start + 1,
+    end: w.end + 1,
+  }))
+  const hints = timed('bulb off').map((w) => ({
+    ...w,
+    start: w.start + 1,
+    end: w.end + 1,
+  }))
+  assert.deepEqual(reconcile(words, timed('bulb off')), words)
+  s.final(reconcile(words, hints, 'Alexa'))
+  assert.equal(power(), false)
+})
+test('reject bare appliance, low scores and conflicting polarities', () => {
+  const { s, power, notes } = harness()
+  const words = timed('alexa bulb on')
+  assert.equal(blocked(words, timed('alexa do not turn on the bulb')), true)
+  assert.equal(blocked(words, timed('alexa bulb off')), true)
+  s.final(words, { blocked: true })
+  assert.equal(power(), false)
+  assert.deepEqual(notes, [])
+  assert.equal(reconcile(timed('bulb'), timed('bulb on'))[0].word, 'bulb')
+  assert.deepEqual(
+    reconcile(timed('well off'), timed('bulb off', 0.2)),
+    timed('well off'),
+  )
+})
+test('a grammar-backed near name can wake, a substring cannot', () => {
+  const { s, notes } = harness()
+  const input = timed('alexis how are you')
+  const corrected = reconcile(input, timed('alexa how are you'), 'Alexa')
+  s.final(corrected)
+  assert.deepEqual(notes, ['How are you?'])
+  assert.equal(
+    reconcile(timed('alexander'), timed('alex'), 'Alex')[0].word,
+    'alexander',
+  )
+  assert.equal(reconcile(input, [], 'Alexa')[0].word, 'alexis')
+  assert.ok(grammar('Nova').includes('nova bulb on'))
+})
+test('enrolled wake uses capture time, ignores delayed duplicates, expires', () => {
+  const { s, say, power, notes } = harness()
+  s.wake(2, 3)
+  say('unrelated', 1)
+  say('bulb on', 12.9)
+  assert.ok(power())
+  say('bulb off', 24)
+  assert.ok(power())
+  assert.deepEqual(notes, [])
+})
+test('acoustic comparison requires two matches and rejects ambiguous commands', () => {
+  const a = Array.from({ length: 20 }, () => Array(16).fill(20))
+  const b = Array.from({ length: 20 }, () => Array(16).fill(-20))
+  assert.equal(validProfile([a, b, a]), true)
+  assert.equal(validProfile([[], a, b]), false)
+  assert.equal(distance(a, a), 0)
+  assert.equal(matches([a, b, a], a), true)
+  assert.equal(matches([b, b, a], a), false)
+  assert.equal(classify({ on: [a, a, a], off: [a, a, a] }, a), null)
+  assert.equal(classify({ on: [a, a, a], off: [b, b, b] }, a), true)
+  assert.equal(classify({ on: [a, a, a], off: [b, b, b] }, b), false)
+})
+test('silence and isolated clicks cannot enroll', () => {
+  const detector = new PhraseDetector()
+  for (let i = 1; i < 40; i++) {
+    const packet = new Float32Array(1600)
+    if (i % 10 === 0) packet[200] = 0.5
+    assert.equal(voiced(packet), false)
+    assert.ok(!detector.add(packet, i / 10, i % 10 === 0, voiced(packet)))
+  }
+})
+
+test('aligned decoder outputs recover short on/off commands and strip the name', () => {
+  const full = [
+    { word: 'alexa', start: 9.96, end: 10.56, conf: 0.291184 },
+    { word: 'mo', start: 10.684696, end: 11.04, conf: 0.562495 },
+    { word: 'ma', start: 11.04, end: 11.31, conf: 0.562495 },
+  ]
+  const grammar = [
+    ['alexa', 8.58, 9.15],
+    ['bulb', 9.21, 9.57],
+    ['on', 9.57, 9.93],
+  ].map(([word, start, end]) => ({
+    word,
+    start: (start * 1600) / 1380,
+    end: (end * 1600) / 1380,
+    conf: 1,
+  }))
+  const { s, power, notes } = harness()
+  s.final(reconcile(full, grammar, 'Alexa'), {
+    blocked: blocked(full, grammar),
+  })
+  assert.equal(power(), true)
+  const second = timed('mo ma').map((w) => ({
+    ...w,
+    start: w.start + 14,
+    end: w.end + 14,
+  }))
+  const secondHints = timed('bulb off').map((w) => ({
+    ...w,
+    start: w.start + 14,
+    end: w.end + 14,
+  }))
+  s.final(reconcile(second, secondHints, 'Alexa'), {
+    blocked: blocked(second, secondHints),
+  })
+  assert.equal(power(), false)
+  assert.deepEqual(notes, [])
+})

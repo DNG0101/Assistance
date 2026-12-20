@@ -1,11 +1,15 @@
-import { config } from './config.js'
+import { voiced, PhraseDetector } from './acoustic.js'
 import { normalize, intent } from './session.js'
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-async function download(signal) {
+async function download(signal, accent) {
+  const [file, expected] =
+    accent === 'india'
+      ? ['india.tar.gz', 'INDIA_HASH']
+      : ['english.tar.gz', 'MODEL_HASH']
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const r = await fetch('english.tar.gz' + (attempt ? '?repair' : ''), {
+      const r = await fetch(file + (attempt ? '?repair' : ''), {
         signal,
       })
       if (!r.ok) throw Error()
@@ -14,7 +18,7 @@ async function download(signal) {
       if (
         Array.from(new Uint8Array(digest), (b) =>
           b.toString(16).padStart(2, '0'),
-        ).join('') !== 'MODEL_HASH'
+        ).join('') !== expected
       )
         throw Error()
       return new Blob([bytes])
@@ -47,7 +51,7 @@ export async function load(run, fail) {
   if (navigator.serviceWorker && !navigator.serviceWorker.controller)
     await Promise.race([navigator.serviceWorker.ready, delay(3500)])
   const [archive] = await Promise.all([
-    download(signal),
+    download(signal, run.accent),
     loadScript(),
     run.ctx.audioWorklet.addModule('capture.js'),
   ])
@@ -84,24 +88,12 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
   const full = new model.KaldiRecognizer(rate)
   const commands = new model.KaldiRecognizer(
     rate,
-    JSON.stringify([
-      normalize(run.name),
-      run.alias || normalize(run.name),
-      'hey',
-      'bulb on',
-      'bulb off',
-      'light on',
-      'light off',
-      'lights on',
-      'lights off',
-      'switch on the bulb',
-      'turn off the light',
-      'please',
-      'do not',
-      'never',
-      '[unk]',
-    ]),
+    JSON.stringify(grammar(run.name, run.alias)),
   )
+  const detector = new PhraseDetector()
+  const pending = []
+  const ratio = run.pitch ? 1600 / 1380 : 1
+  let grammarFrames = 0
   let floor = 0.001,
     frames = 0,
     processed = 0,
@@ -131,16 +123,55 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
     if (offset !== segments.at(-1).offset)
       segments.push({ at: sent / 10, offset })
     sent++
-    commands.acceptWaveformFloat(packet.data, rate)
+    // Optional pitch compensation is confined to the grammar path.
+    const input =
+      ratio === 1
+        ? packet.data
+        : Float32Array.from({ length: 1380 }, (_, i) => {
+            const x = i * ratio,
+              k = Math.floor(x)
+            return (
+              packet.data[k] + (packet.data[k + 1] - packet.data[k]) * (x - k)
+            )
+          })
+    commands.acceptWaveformFloat(input, rate)
     full.acceptWaveformFloat(packet.data, rate)
   }
   for (const r of [commands, full]) {
     r.setWords(true)
     r.on('error', fail)
   }
+
+  // Join by captured speech times, not callback order. Neither recognizer
+  // is guaranteed to finalize first or to use identical phrase boundaries.
+  function drain() {
+    while (pending.length) {
+      const words = pending[0]
+      const end = words.at(-1).end
+      if (
+        grammarFrames / 10 < end + 1.35 &&
+        (hints.at(-1)?.end ?? -1) < end - 0.08
+      )
+        return
+      pending.shift()
+      const nearby = hints.filter(
+        (w) => w.end > words[0].start - 0.1 && w.start < end + 0.1,
+      )
+      hints = hints.filter((w) => w.start >= end + 0.1)
+      onFinal(timed(words), timed(nearby))
+      while (segments.length > 1 && segments[1].at <= end) segments.shift()
+    }
+  }
+  commands.on('partialresult', () => {
+    grammarFrames++
+    drain()
+  })
   commands.on('result', (e) => {
-    hints.push(...(e.result.result || []))
+    grammarFrames++
+    for (const w of e.result.result || [])
+      hints.push({ ...w, start: w.start * ratio, end: w.end * ratio })
     hints = hints.slice(-64)
+    drain()
   })
   full.on('partialresult', (e) => {
     processed++
@@ -148,15 +179,8 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
   })
   full.on('result', (e) => {
     processed++
-    const words = e.result.result || []
-    if (!words.length) return
-    const end = words.at(-1).end
-    const nearby = hints.filter(
-      (w) => w.end > words[0].start - 0.1 && w.start < end + 0.1,
-    )
-    hints = hints.filter((w) => w.start >= end + 0.1)
-    onFinal(timed(words), timed(nearby))
-    while (segments.length > 1 && segments[1].at <= end) segments.shift()
+    if (e.result.result?.length) pending.push(e.result.result)
+    drain()
   })
   capture.port.onmessage = ({ data }) => {
     if (run.abort.signal.aborted) return
@@ -165,10 +189,32 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
     for (const v of data) energy += v * v
     const rms = Math.sqrt(energy / data.length)
     floor = Math.min(0.008, floor + (rms - floor) * (rms < floor ? 0.1 : 0.003))
-    onFrame(frames / 10, Math.min(1, Math.max(0, rms - floor) * 10))
+    const speech = rms > 0.00035 && voiced(data)
+    const above =
+      rms > Math.max(0.00045, floor * 1.55) || (speech && rms > floor * 1.08)
+    if (run.learning || run.profile?.length || run.controls) {
+      const phrase = detector.add(data, frames / 10, above, speech)
+      if (phrase && phrase.start >= run.cutoff) run.onPhrase(phrase)
+    } else detector.reset()
+    onFrame(frames / 10, Math.min(1, Math.sqrt(rms) * 2.8), {
+      rms,
+      floor,
+      speech,
+      lag: Math.max(0, sent - processed) / 10,
+    })
+    // Enrollment needs the local acoustic detector only. Finish flushing
+    // earlier speech with silence so it cannot merge into later dictation.
+    if (run.learning) {
+      pre.length = 0
+      if (tail > 0) {
+        tail--
+        send({ index: frames - 1, data: new Float32Array(data.length) })
+      }
+      return
+    }
     pre.push({ index: frames - 1, data })
     if (pre.length > 6) pre.shift()
-    if (rms > Math.max(0.001, floor * 1.7)) tail = 22
+    if (above) tail = 25
     if (tail > 0) {
       tail--
       while (pre.length && !run.abort.signal.aborted) send(pre.shift())
@@ -180,41 +226,135 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
   capture.onprocessorerror = fail
 }
 
-// Constrained decoding can hallucinate a command from unrelated speech.
-// Retain the open transcript, reinforcing matching, time-aligned words.
-// Permit a correction only for a single uncertain appliance noun, with
-// an unchanged command verb/polarity and no extra words.
-export function reconcile(words, hints) {
+export function grammar(name, alias) {
+  const wake = normalize(name)
+  return [
+    ...new Set(
+      [
+        wake,
+        alias,
+        wake + ' bulb on',
+        wake + ' bulb off',
+        'bulb on',
+        'bulb off',
+        'light on',
+        'light off',
+        'lights on',
+        'lights off',
+        'turn on the light',
+        'switch off the bulb',
+        wake + ' how are you',
+        'do not',
+        'never',
+        '[unk]',
+      ].filter(Boolean),
+    ),
+  ]
+}
+
+const phrase = (words) => words.map((w) => w.word).join(' ')
+const negative =
+  /\b(no|not|never|don't|dont|stop|cancel|forgot|if|why|say|said|someone|without|don't)\b/
+export function blocked(words, hints) {
+  const text = phrase(words),
+    candidate = phrase(hints)
+  if (negative.test(text) || negative.test(candidate)) return true
+  return (
+    (/\bon$/.test(text) && /\boff$/.test(candidate)) ||
+    (/\boff$/.test(text) && /\bon$/.test(candidate))
+  )
+}
+function nearName(a, b) {
+  if (
+    !a ||
+    !b ||
+    Math.min(a.length, b.length) < 5 ||
+    a.slice(0, 3) !== b.slice(0, 3)
+  )
+    return false
+  if (a.startsWith(b) || b.startsWith(a)) return false
+  let i = 0
+  while (i < a.length && a[i] === b[i]) i++
+  return i >= Math.max(a.length, b.length) - 2
+}
+export function reconcile(words, hints, name = '', alias = '') {
   const supported = words.map((w) => {
     const peer = hints.find(
       (h) => h.word === w.word && h.start < w.end && h.end > w.start,
     )
-    return peer ? { ...w, conf: (w.conf + peer.conf) / 2 } : w
+    return peer
+      ? { ...w, conf: Math.max(w.conf, (w.conf + 2 * peer.conf) / 3) }
+      : w
   })
-  if (hints.length !== words.length) return supported
-  const changed = words.filter((w, i) => hints[i].word !== w.word)
-  if (changed.length !== 1 || changed[0].conf > 0.5) return supported
-  const i = words.indexOf(changed[0])
-  const hint = hints[i]
-  if (
-    !/^(bulb|lights?)$/.test(hint.word) ||
-    hint.conf < 0.9 ||
-    Math.abs(hint.start - words[i].start) > 0.16 ||
-    Math.abs(hint.end - words[i].end) > 0.16
+  if (!hints.length || !words.length) return supported
+  const prefixes = [normalize(name), alias]
+    .filter(Boolean)
+    .map((n) => n.split(' '))
+  const offset = words[0].word === 'hey' ? 1 : 0
+  for (const prefix of prefixes) {
+    if (
+      prefix.length === 1 &&
+      hints[offset]?.word === prefix[0] &&
+      hints[offset].conf >= 0.94 &&
+      nearName(words[offset]?.word, prefix[0]) &&
+      Math.abs(words[offset].end - hints[offset].end) < 0.14
+    ) {
+      supported[offset] = {
+        ...words[offset],
+        word: prefix[0],
+        conf: hints[offset].conf,
+      }
+    }
+  }
+  const prefix = prefixes.find((p) =>
+    p.every((word, i) => supported[i + offset]?.word === word),
   )
-    return supported
-  if (
-    ![0, 1].some(
-      (n) =>
-        intent(
-          hints
-            .slice(n)
-            .map((w) => w.word)
-            .join(' '),
-        ) !== null,
+  const n = prefix ? prefix.length + offset : 0
+  const body = supported.slice(n)
+  const hintBody = hints.filter(
+    (w) => !n || w.start >= supported[n - 1].end - 0.09,
+  )
+  if (!body.length || !hintBody.length) return supported
+  const text = phrase(body),
+    candidate = phrase(hintBody)
+  const aligned =
+    Math.abs(body[0].start - hintBody[0].start) < 0.19 &&
+    Math.abs(body.at(-1).end - hintBody.at(-1).end) < 0.24
+  if (negative.test(text) || negative.test(candidate)) return supported
+  if (!aligned) return supported
+  if (intent(text) !== null) return supported
+  if (hintBody.some((h) => h.conf < 0.78)) return supported
+  // Recover a complete, closely aligned short command. Never infer
+  // polarity from a bare noun or change a spoken on into off.
+  if (intent(candidate) !== null && hintBody.length === 2 && body.length <= 2) {
+    if (
+      body.some(
+        (w) => ['on', 'off'].includes(w.word) && w.word !== hintBody[1].word,
+      )
     )
+      return supported
+    if (body.length === 1 && body[0].conf > 0.65) return supported
+    if (
+      body.length === 2 &&
+      !body.some((w) => hintBody.some((h) => h.word === w.word)) &&
+      !body.every(
+        (w, i) =>
+          Math.abs(w.end - hintBody[i].end) < 0.235 && hintBody[i].conf > 0.94,
+      )
+    )
+      return supported
+    return [...supported.slice(0, n), ...hintBody]
+  }
+  // Only restore an omitted opening word with acoustic support and
+  // at least two matching words. Do not complete a command this way.
+  if (
+    n &&
+    body.length >= 2 &&
+    hintBody.length === body.length + 1 &&
+    !candidate.includes('[unk]') &&
+    intent(candidate) === null &&
+    body.every((w, i) => w.word === hintBody[i + 1].word)
   )
-    return supported
-  supported[i] = hint
+    return [...supported.slice(0, n), ...hintBody]
   return supported
 }

@@ -4,22 +4,32 @@ const version = prefix + 'BUILD_ID'
 async function verified(name) {
   const response = await fetch(name, { cache: 'no-store' })
   if (!response.ok) throw Error('Download failed')
+  if (!(await matches(response.clone(), name)))
+    throw Error('Asset verification failed')
+  return response
+}
+async function matches(response, name) {
   const hash = await crypto.subtle.digest(
     'SHA-256',
-    await response.clone().arrayBuffer(),
+    await response.arrayBuffer(),
   )
   const hex = Array.from(new Uint8Array(hash), (b) =>
     b.toString(16).padStart(2, '0'),
   ).join('')
-  if (hex !== files[name]) throw Error('Asset verification failed')
-  return response
+  return hex === files[name]
 }
 self.oninstall = (event) =>
   event.waitUntil(
     (async () => {
       const cache = await caches.open(version)
       for (const name of Object.keys(files)) {
-        if (name === 'english.tar.gz') continue
+        if (name.endsWith('.tar.gz')) {
+          // Carry forward verified model files across UI-only upgrades.
+          const old = await caches.match(new URL(name, self.registration.scope))
+          if (old && (await matches(old.clone(), name)))
+            await cache.put(name, old)
+          continue
+        }
         await cache.put(name, await verified(name))
       }
     })(),

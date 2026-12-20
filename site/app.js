@@ -1,9 +1,15 @@
+import { distance, matches, classify, validProfile } from './acoustic.js'
 import { config } from './config.js'
 import { cleanName, normalize, Session } from './session.js'
-import { load, connect, reconcile } from './engine.js'
+import { load, connect, reconcile, blocked } from './engine.js'
 
 const $ = (id) => document.getElementById(id)
 const key = 'assistance:' + location.pathname.replace(/index\.html$/, '')
+let controls = null,
+  profile = [],
+  device = '',
+  accent = 'english',
+  pitch = true
 let name = '',
   alias = '',
   current = null
@@ -11,10 +17,28 @@ try {
   const saved = JSON.parse(localStorage.getItem(key))
   name = cleanName(saved?.name || '')
   alias = normalize(saved?.alias || '')
+  device = typeof saved?.device === 'string' ? saved.device : ''
+  accent = saved?.accent === 'india' ? 'india' : 'english'
+  pitch = saved?.pitch !== false
+  if (validProfile(saved?.profile)) profile = saved.profile
+  if (validProfile(saved?.controls?.on) && validProfile(saved?.controls?.off))
+    controls = saved.controls
 } catch {}
 function save() {
   try {
-    if (name) localStorage.setItem(key, JSON.stringify({ name, alias }))
+    if (name)
+      localStorage.setItem(
+        key,
+        JSON.stringify({
+          name,
+          alias,
+          profile,
+          accent,
+          device,
+          pitch,
+          controls,
+        }),
+      )
     else localStorage.removeItem(key)
   } catch {
     $('notice').textContent =
@@ -53,6 +77,10 @@ function setup(edit = false) {
   $('desk').hidden = !$('setup').hidden
   $('cancel').hidden = !name
   $('name').value = name
+  $('accent').value = accent
+  $('pitch').checked = pitch
+  $('forgetBulb').hidden = !controls
+  $('forgetVoice').hidden = !profile.length
   $('title').textContent = name
   $('invalid').textContent = ''
   show($('setup').hidden ? 'MICROPHONE_DISABLED' : 'SETUP_REQUIRED')
@@ -69,7 +97,11 @@ function stop(message = '') {
     run.ctx?.close().catch(() => {})
     run.release?.()
   }
-  $('test').hidden = $('training').hidden = true
+  $('test').hidden = $('training').hidden = $('teach').hidden = true
+  $('teachBulb').hidden = true
+  $('monitor').textContent = 'Microphone stopped.'
+  $('result').textContent = ''
+  $('heard').textContent = ''
   $('mic').setAttribute('aria-label', 'Start microphone')
   $('mic').setAttribute('aria-pressed', 'false')
   $('level').value = 0
@@ -102,10 +134,12 @@ function training(run, words) {
   $('heard').textContent = 'Heard “' + heard + '”. '
   $('accept').hidden = true
   if (heard === normalize(name)) {
+    run.samples = []
     $('heard').textContent += 'Name recognized. Choose Done.'
     return
   }
   if (!cleanName(heard) || words.some((w) => w.conf < 0.6)) {
+    run.samples = []
     $('heard').textContent +=
       'Try again or choose a distinct name like Computer.'
     return
@@ -122,13 +156,93 @@ function training(run, words) {
 function listen(run, fail) {
   run.now = run.commandUntil = run.pending = 0
   run.session = session(run)
-  $('test').hidden = false
+  $('test').hidden = $('teach').hidden = false
+  $('teachBulb').hidden = false
+  run.onPhrase = ({ sample, start, end }) => {
+    if (current !== run || start < run.cutoff) return
+    if (run.learning) {
+      const limit = run.bulbTraining ? 6 : 3
+      if (run.patterns.length >= limit) return
+      if (
+        run.bulbTraining &&
+        run.patterns.length >= 3 &&
+        run.patterns.slice(0, 3).some((ref) => distance(ref, sample) < 0.08)
+      ) {
+        $('heard').textContent = 'Too similar. Say “bulb off” clearly.'
+        return
+      }
+      if (
+        run.patterns
+          .slice(run.patterns.length >= 3 ? 3 : 0)
+          .some((ref) => distance(ref, sample) > 0.43)
+      ) {
+        $('heard').textContent =
+          'That sounded different. Try again at the same pace.'
+        return
+      }
+      run.patterns.push(sample)
+      $('heard').textContent =
+        run.patterns.length === 3
+          ? 'Three samples ready. Save the pattern on this device or choose Done to discard.'
+          : run.patterns.length + ' of 3 captured. Repeat the name, then pause.'
+      if (run.bulbTraining) {
+        $('heard').textContent =
+          run.patterns.length === 6
+            ? 'Both commands captured. Save to use them on this device.'
+            : run.patterns.length +
+              ' of 6 captured. Say “' +
+              (run.patterns.length < 3 ? 'bulb on' : 'bulb off') +
+              '” then pause.'
+      }
+      $('storeVoice').hidden = run.patterns.length !== limit
+      return
+    }
+    if (!run.training && run.controls) {
+      run.phrases.push({ sample, start, end })
+      run.phrases = run.phrases.filter((p) => end - p.end < 12).slice(-6)
+    }
+    if (
+      run.training ||
+      !matches(run.profile, sample) ||
+      run.session.lastEnd >= start
+    )
+      return
+    // A trained name is a wake event only. It can never toggle a device.
+    run.acousticEnd = end
+    run.session.wake(start, end)
+    if ($('audio').open)
+      $('result').textContent = 'Saved voice pattern matched.'
+  }
   connect(
     run,
-    (now, level) => {
+    (now, level, info) => {
       if (current !== run) return
       run.now = now
       $('level').value = level
+      if ($('audio').open && Math.round(now * 10) % 3 === 0) {
+        const db = (x) => Math.round(20 * Math.log10(Math.max(1e-5, x)))
+        const status =
+          info.lag > 2
+            ? 'Processing is behind'
+            : info.rms < 0.0001
+              ? 'Very low input'
+              : info.speech
+                ? 'Voiced signal'
+                : 'Waiting for speech'
+        $('monitor').textContent =
+          run.input +
+          ' · ' +
+          run.ctx.sampleRate +
+          ' Hz · ' +
+          status +
+          ' · Level ' +
+          db(info.rms) +
+          ' dBFS · Estimated floor ' +
+          db(info.floor) +
+          ' dBFS · Queue ' +
+          info.lag.toFixed(1) +
+          ' s'
+      }
       if (run.training) return
       const left = run.session.remaining(now)
       if (now < run.pending) {
@@ -148,8 +262,66 @@ function listen(run, fail) {
       if (current !== run || words[0].start < run.cutoff) return
       run.pending = 0
       run.partial = ''
+      if (run.learning) return
       if (run.training) return training(run, words)
-      run.session.final(reconcile(words, hints))
+      if (
+        run.acousticEnd &&
+        words[0].start < run.acousticEnd &&
+        words.at(-1).end <= run.acousticEnd + 0.2
+      )
+        return
+      const joined = reconcile(words, hints, name, alias)
+      const uncertain = hints.some((w) => w.word === 'bulb' && w.conf > 0.55)
+      const outcome = run.session.final(joined, {
+        blocked: blocked(words, hints),
+        uncertain: uncertain && hints.length <= 3 && !blocked(words, hints),
+        trained: (body) => {
+          if (!run.controls || !uncertain) return null
+          const p = run.phrases.find(
+            (p) =>
+              Math.abs(p.end - body.at(-1).end) < 0.26 &&
+              p.start <= body[0].start + 0.12,
+          )
+          if (!p) return null
+          const sample = p.sample.slice(
+            Math.max(0, Math.round((body[0].start - p.start) * 50) - 3),
+          )
+          const power = classify(run.controls, sample)
+          const opposite = power ? 'off' : 'on'
+          if (
+            [...body, ...hints].some(
+              (w) => w.word === opposite && w.conf >= 0.6,
+            )
+          )
+            return null
+          return power
+        },
+      })
+      if (
+        [
+          'Repeat the command',
+          'Low command confidence',
+          'Conflicting command ignored',
+        ].includes(outcome)
+      ) {
+        $('help').textContent =
+          'Please repeat “turn on the light” or “turn off the light”.'
+      }
+      if ($('audio').open) {
+        const format = (list) => list.map((w) => w.word).join(' ') || '—'
+        const score = Math.round(
+          (joined.reduce((sum, w) => sum + w.conf, 0) * 100) / joined.length,
+        )
+        $('result').textContent =
+          'Heard “' +
+          format(words) +
+          '” · Command grammar “' +
+          format(hints) +
+          '” · Combined score ' +
+          score +
+          '% · ' +
+          (outcome || 'Ignored')
+      }
     },
     (partial, t) => {
       if (
@@ -181,6 +353,11 @@ async function start() {
     name,
     alias,
     cutoff: 0,
+    pitch,
+    profile,
+    accent,
+    controls,
+    phrases: [],
   })
   const fail = (message) => {
     if (current === run)
@@ -214,6 +391,7 @@ async function start() {
     const { echoCancellation, noiseSuppression, autoGainControl } = config
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
+        ...(device ? { deviceId: { exact: device } } : {}),
         channelCount: 1,
         echoCancellation,
         noiseSuppression,
@@ -222,6 +400,8 @@ async function start() {
     })
     if (current !== run) return stream.getTracks().forEach((t) => t.stop())
     run.stream = stream
+    run.input = stream.getAudioTracks()[0].label || 'Microphone'
+    refreshInputs()
     stream.getAudioTracks()[0].onended = () =>
       fail('Microphone disconnected. Reconnect and tap to restart.')
     run.ctx.onstatechange = () => {
@@ -248,6 +428,8 @@ async function start() {
       {
         NotAllowedError:
           'Allow the microphone in site settings, then tap to retry.',
+        OverconstrainedError:
+          'Selected microphone unavailable. Choose System default in the audio test panel.',
         NotFoundError: 'Connect a microphone and try again.',
         NotReadableError: 'Close other microphone apps and retry.',
         NotSupportedError:
@@ -264,7 +446,10 @@ $('setup').onsubmit = (e) => {
     $('invalid').textContent = 'Use 2–32 English letters and up to three words.'
     return
   }
-  if (name !== value) alias = ''
+  if (name !== value) {
+    alias = ''
+    profile = []
+  }
   name = value
   save()
   setup()
@@ -279,7 +464,12 @@ $('rename').onclick = () => {
 $('cancel').onclick = () => setup()
 $('reset').onclick = () => {
   stop()
-  name = alias = ''
+  name = alias = device = ''
+  profile = []
+  controls = null
+  accent = 'english'
+  pitch = true
+  $('device').value = ''
   save()
   setup()
 }
@@ -298,7 +488,16 @@ $('copy').onclick = async () => {
   }
   setTimeout(() => ($('copy').textContent = 'Copy'), 1400)
 }
-$('test').onclick = () => {
+$('teach').onclick = () => beginTraining(true)
+$('test').onclick = () => beginTraining(false)
+$('teachBulb').onclick = () => beginTraining(true, true)
+function beginTraining(learning, bulbTraining = false) {
+  current.bulbTraining = bulbTraining
+  $('teachBulb').hidden = true
+  current.phrases = []
+  current.learning = learning
+  current.patterns = []
+  $('storeVoice').hidden = $('teach').hidden = true
   current.training = true
   current.cutoff = current.now
   current.samples = []
@@ -306,10 +505,22 @@ $('test').onclick = () => {
   $('test').hidden = $('accept').hidden = true
   $('training').hidden = false
   show('ACTIVE_LISTENING', 'Say only “' + name + '”, then pause.')
-  $('heard').textContent = 'Commands and dictation are paused.'
+  if (bulbTraining) {
+    show('ACTIVE_LISTENING', 'Teach both commands')
+    $('heard').textContent =
+      'Say “bulb on” three times, pausing a second each time. Then follow the prompt for “bulb off”. Only acoustic features are saved.'
+    $('training').scrollIntoView({ block: 'nearest' })
+    return
+  }
+  $('heard').textContent = learning
+    ? 'Repeat the name three times with a full second of quiet between samples. Only acoustic features are saved if you choose Save.'
+    : 'Commands and dictation are paused.'
 }
 $('finish').onclick = () => {
-  current.training = false
+  $('teachBulb').hidden = false
+  current.training = current.learning = false
+  current.patterns = []
+  $('teach').hidden = false
   current.cutoff = current.now
   current.pending = 0
   current.session = session(current)
@@ -317,10 +528,83 @@ $('finish').onclick = () => {
   $('test').hidden = false
 }
 $('accept').onclick = () => {
-  alias = current.candidate
+  alias = current.alias = current.candidate
   save()
   $('finish').click()
 }
+$('storeVoice').onclick = () => {
+  if (
+    current?.learning &&
+    current.bulbTraining &&
+    current.patterns.length === 6
+  ) {
+    controls = current.controls = {
+      on: current.patterns.slice(0, 3),
+      off: current.patterns.slice(3),
+    }
+    save()
+    $('forgetBulb').hidden = false
+    $('finish').click()
+    return
+  }
+  if (
+    current?.learning &&
+    !current.bulbTraining &&
+    current.patterns.length === 3
+  ) {
+    profile = current.profile = current.patterns
+    save()
+    $('forgetVoice').hidden = false
+    $('finish').click()
+  }
+}
+$('forgetBulb').onclick = () => {
+  controls = null
+  if (current) {
+    current.controls = null
+    current.phrases = []
+  }
+  save()
+  $('forgetBulb').hidden = true
+}
+$('forgetVoice').onclick = () => {
+  profile = []
+  if (current) current.profile = profile
+  save()
+  $('forgetVoice').hidden = true
+}
+async function refreshInputs() {
+  try {
+    const inputs = (await navigator.mediaDevices.enumerateDevices()).filter(
+      (d) => d.kind === 'audioinput' && d.deviceId,
+    )
+    const choices = [
+      new Option('System default', ''),
+      ...inputs.map(
+        (d, i) => new Option(d.label || 'Input ' + (i + 1), d.deviceId),
+      ),
+    ]
+    if (device && !inputs.some((d) => d.deviceId === device))
+      choices.push(new Option('Saved microphone', device))
+    $('device').replaceChildren(...choices)
+    $('device').value = device
+  } catch {}
+}
+$('audio').ontoggle = () => {
+  if ($('audio').open) refreshInputs()
+  else $('result').textContent = ''
+}
+navigator.mediaDevices?.addEventListener?.('devicechange', refreshInputs)
+for (const id of ['device', 'accent', 'pitch'])
+  $(id).onchange = () => {
+    const active = !!current
+    if (active) stop()
+    device = $('device').value
+    accent = $('accent').value
+    pitch = $('pitch').checked
+    save()
+    if (active) start()
+  }
 window.addEventListener('pagehide', () => {
   if (current) stop()
 })

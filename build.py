@@ -33,6 +33,11 @@ model = get(
     "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip",
     "30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498",
 )
+india = get(
+    "india.zip",
+    "https://alphacephei.com/vosk/models/vosk-model-small-en-in-0.4.zip",
+    "20663dcac4d5cb783a579c54d98339344a688e4ec6e1b4a4b059fd1235454cc7",
+)
 uuid = get(
     "uuid.tgz",
     "https://registry.npmjs.org/uuid/-/uuid-9.0.0.tgz",
@@ -62,19 +67,20 @@ source = re.sub(
     source,
 )
 (out / "vosk.js").write_text(source)
-with zipfile.ZipFile(model) as z, gzip.GzipFile(
-    out / "english.tar.gz", "wb", compresslevel=2, mtime=0
-) as compressed, tarfile.open(fileobj=compressed, mode="w") as tar:
-    for name in sorted(z.namelist()):
-        if name.endswith("/"):
-            folder = tarfile.TarInfo("model/" + name.split("/", 1)[1])
-            folder.type = tarfile.DIRTYPE
-            folder.mode = 0o755
-            tar.addfile(folder)
-            continue
-        item = tarfile.TarInfo("model/" + name.split("/", 1)[1])
-        item.size = z.getinfo(name).file_size
-        tar.addfile(item, z.open(name))
+for archive, target in [(model, "english.tar.gz"), (india, "india.tar.gz")]:
+    with zipfile.ZipFile(archive) as z, gzip.GzipFile(
+        out / target, "wb", compresslevel=2, mtime=0
+    ) as compressed, tarfile.open(fileobj=compressed, mode="w") as tar:
+        for name in sorted(z.namelist()):
+            if name.endswith("/"):
+                folder = tarfile.TarInfo("model/" + name.split("/", 1)[1])
+                folder.type = tarfile.DIRTYPE
+                folder.mode = 0o755
+                tar.addfile(folder)
+                continue
+            item = tarfile.TarInfo("model/" + name.split("/", 1)[1])
+            item.size = z.getinfo(name).file_size
+            tar.addfile(item, z.open(name))
 
 from PIL import Image, ImageDraw
 
@@ -100,6 +106,7 @@ if (out / "app.js").exists():
         p = out / file
         p.write_text(
             p.read_text()
+            .replace("INDIA_HASH", sha("india.tar.gz"))
             .replace("MODEL_HASH", sha("english.tar.gz"))
             .replace(
                 "ENGINE_HASH", base64.b64encode(bytes.fromhex(sha("vosk.js"))).decode()
@@ -112,4 +119,4 @@ if (out / "app.js").exists():
         .replace("ASSET_MAP", json.dumps(files))
         .replace("BUILD_ID", digest((str(files) + sw.read_text()).encode())[:16])
     )
-    assert sum(p.stat().st_size for p in out.iterdir()) < 80_000_000
+    assert sum(p.stat().st_size for p in out.iterdir()) < 95_000_000

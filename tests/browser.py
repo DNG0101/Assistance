@@ -17,6 +17,8 @@ server = ThreadingHTTPServer(("127.0.0.1", 0), Quiet)
 Thread(target=server.serve_forever, daemon=True).start()
 url = f"http://127.0.0.1:{server.server_port}/dist/"
 synth("Alexa turn on the light", ".cache/command.wav")
+for word in ["Alexa", "Bulb on", "Bulb off"]:
+    synth(word, ".cache/" + word.replace(" ", "-") + ".wav")
 with sync_playwright() as p:
     browser = p.chromium.launch(
         executable_path=os.getenv("CHROME"),
@@ -98,6 +100,33 @@ with sync_playwright() as p:
         time.monotonic() - started,
     )
     assert page.input_value("#text") == ""
+    page.click("summary")
+    assert page.locator("#device").count() == 1
+    assert page.evaluate("document.body.scrollWidth<=innerWidth")
+    page.click("#teach")
+
+    def capture(word, count):
+        for attempt in range(count):
+            page.evaluate(f"play('../.cache/{word}.wav')")
+            page.wait_for_timeout(1850)
+            print("Enrollment", page.inner_text("#heard"))
+
+    capture("Alexa", 3)
+    page.locator("#storeVoice").click(timeout=8000)
+    page.evaluate("play('../.cache/Alexa.wav')")
+    page.wait_for_timeout(2000)
+    assert page.is_visible("#forgetVoice")
+    page.click("#teachBulb")
+    capture("Bulb-on", 3)
+    capture("Bulb-off", 3)
+    page.locator("#storeVoice").click(timeout=8000)
+    assert page.is_visible("#forgetBulb")
+    page.click("#forgetVoice")
+    page.click("#forgetBulb")
+    assert page.evaluate(
+        "!JSON.parse(localStorage.getItem('assistance:/dist/')).controls"
+    )
+    page.click("summary")
     page.fill("#text", "Editable")
     page.click("#clear")
     assert page.input_value("#text") == ""

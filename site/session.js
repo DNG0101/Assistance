@@ -59,7 +59,14 @@ export class Session {
   tick(now) {
     if (!this.remaining(now)) this.set('STANDBY')
   }
-  final(words) {
+  wake(start, end) {
+    if (start <= this.lastEnd) return
+    this.lastEnd = end
+    this.deadline = end + config.silenceSeconds
+    this.set('WAKE_WORD_DETECTED')
+    this.set('ACTIVE_LISTENING')
+  }
+  final(words, options = {}) {
     if (!words?.length) return
     const end = words.at(-1).end
     if (end <= this.lastEnd) return
@@ -80,17 +87,30 @@ export class Session {
       }
       if (count) break
     }
-    if (!count && start >= this.deadline) return
+    if (!count && start >= this.deadline) return 'Waiting for wake word'
     if (count) {
       this.set('WAKE_WORD_DETECTED')
       this.deadline = words[count - 1].end + config.silenceSeconds
       this.set('ACTIVE_LISTENING')
     }
     const body = words.slice(count)
-    if (!body.length || score(body) < config.dictationConfidence) return
+    if (!body.length) return 'Name recognized'
+
     const text = body.map((w) => w.word).join(' ')
-    const power = intent(text)
-    if (power !== null && score(body) < config.commandConfidence) return
+    let power = intent(text)
+    if (power !== null && options.blocked) return 'Conflicting command ignored'
+    if (power === null && !options.blocked && body.length <= 2)
+      power = options.trained?.(body) ?? null
+    if (power === null && options.uncertain && body.length <= 2)
+      return 'Repeat the command'
+    if (
+      power !== null &&
+      intent(text) !== null &&
+      score(body) < config.commandConfidence
+    )
+      return 'Low command confidence'
+    if (power === null && score(body) < config.dictationConfidence)
+      return 'Low dictation confidence'
     this.deadline = end + config.silenceSeconds
     if (power === null) this.set('TRANSCRIBING', sentence(text))
     else {
@@ -98,5 +118,6 @@ export class Session {
       this.set('COMMAND_EXECUTED', power)
     }
     this.set('SILENCE_MONITORING')
+    return power === null ? 'Added to notes' : power ? 'Bulb on' : 'Bulb off'
   }
 }

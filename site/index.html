@@ -86,10 +86,14 @@
               value="0"
             ></meter>
             <output id="count"></output>
-            <button id="test" hidden>Test my wake word</button>
+            <div class="actions">
+              <button id="test" hidden>Test my wake word</button>
+              <button id="teach" hidden>Teach my voice</button>
+            </div>
             <div id="training" hidden>
               <p id="heard"></p>
               <button id="accept" hidden>Use this pronunciation</button>
+              <button id="storeVoice" hidden>Save voice pattern</button>
               <button id="finish">Done</button>
             </div>
           </article>
@@ -164,6 +168,40 @@
             <p>Say “bulb on” or “bulb off”</p>
           </article>
         </div>
+        <details id="audio">
+          <summary>Microphone &amp; audio test</summary>
+          <div class="options">
+            <label
+              >Microphone<select id="device">
+                <option value="">System default</option>
+              </select></label
+            >
+            <label
+              >Speech model<select id="accent">
+                <option value="english">English (US)</option>
+                <option value="india">English (India) · 38 MB</option>
+              </select></label
+            >
+          </div>
+          <label class="option"
+            ><input type="checkbox" id="pitch" /> Adjust pitch for short
+            commands</label
+          >
+          <p>
+            Changing a setting restarts an active microphone. The Indian model
+            may need a separately taught wake name.
+          </p>
+          <div id="monitor" aria-live="off">
+            Start the microphone to check the signal.
+          </div>
+          <p id="result">
+            While this panel is open, the last phrase heard is shown here, even
+            in standby. Close to clear.
+          </p>
+          <button id="teachBulb" hidden>Teach bulb on and off</button>
+          <button id="forgetBulb" hidden>Delete bulb patterns</button>
+          <button id="forgetVoice" hidden>Delete voice pattern</button>
+        </details>
         <article class="notes">
           <div class="top">
             <label for="text">Transcript</label>
