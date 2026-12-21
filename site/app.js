@@ -775,6 +775,9 @@ function startNative() {
   launch()
 }
 
+// Web Locks releases ownership asynchronously after the callback settles.
+// A same-tab restart must wait for the old request to finish before probing.
+let previousLock = Promise.resolve()
 async function start(quick = false, fallback = false) {
   if (current) return
   if (document.hidden) return stop('Open this tab before starting the microphone.')
@@ -826,8 +829,10 @@ async function start(quick = false, fallback = false) {
     await run.ctx.resume()
     if (current !== run) return
     if (navigator.locks) {
+      await previousLock
+      if (current !== run) return
       const acquired = await new Promise((resolve, reject) => {
-        navigator.locks
+        previousLock = navigator.locks
           .request(key, { ifAvailable: true }, (lock) => {
             resolve(!!lock)
             if (lock && current === run)

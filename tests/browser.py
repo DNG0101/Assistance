@@ -150,7 +150,16 @@ with sync_playwright() as p:
     page.unroute("**/*.tar.gz*")
     page.unroute("**/vosk.js")
     page.locator("#personalMode").uncheck()
-    page.wait_for_selector("body[data-state=STANDBY]")
+    page.wait_for_selector("body[data-state=STANDBY],body[data-state=ERROR_RECOVERY]")
+    assert page.get_attribute("body","data-state") == "STANDBY", page.inner_text("#help")
+    # A same-turn restart must wait for the old microphone lock to release.
+    page.evaluate("""() => {
+      const mic = document.getElementById('mic')
+      mic.click()
+      mic.click()
+    }""")
+    page.wait_for_selector("body[data-state=STANDBY],body[data-state=ERROR_RECOVERY]")
+    assert page.get_attribute("body","data-state") == "STANDBY", page.inner_text("#help")
     page.click("#forgetVoice")
     page.click("#forgetBulb")
     assert page.evaluate(
