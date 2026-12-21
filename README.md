@@ -265,9 +265,11 @@ mocked native Web Speech integration and real PCM offline browser tests are
 separate named steps for precise diagnosis. Pinned model downloads are cached
 and SHA-256 checked; invalid or partial files are replaced. Production Pages
 deployments alone are serialized, with a current-main check before publishing
-to prevent a stale rerun overwriting the website. GitHub's concurrency queue
-may replace a waiting deployment with a newer one; historical cancelled runs
-remain in Actions history. No failed tests are ignored. No remote speech
+to prevent a stale rerun overwriting the website. The production concurrency group uses `queue: max` to retain up to 100
+pending deployment jobs, with `cancel-in-progress: false`. Superseded revisions
+finish successfully without overwriting the latest site. GitHub can still cancel
+jobs beyond the queue limit or due to manual cancellation or platform limits;
+historical cancelled runs remain in Actions history. No failed tests are ignored. No remote speech
 service is required for automated native API tests.
 
 

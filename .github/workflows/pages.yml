@@ -71,6 +71,7 @@ jobs:
     concurrency:
       group: assistance-pages-production
       cancel-in-progress: false
+      queue: max # Preserve up to 100 pending deploy jobs; do not replace earlier waiting jobs.
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
