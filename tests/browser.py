@@ -150,10 +150,10 @@ with sync_playwright() as p:
     from replay import replay
     replay(page)
     page.reload()
-    assert page.inner_text("#title") == "Alexa"
+    assert page.input_value("#name") == "Raju"
     context.set_offline(True)
     page.reload()
-    page.click("#mic")
+    page.click(".primary")
     page.wait_for_selector("body[data-state=STANDBY],body[data-state=ERROR_RECOVERY]")
     print("Offline", page.inner_text("#help"), errors, flush=True)
     assert page.get_attribute("body", "data-state") == "STANDBY"

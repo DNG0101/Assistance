@@ -2,13 +2,15 @@
 
 A personal, English-language voice assistant for GitHub Pages. Speech processing runs in the browser. The first visit needs a connection for the app and a roughly 46 MB download including the model.
 
-1. Enter a name such as **Alexa**, tap **Save and Continue** and allow microphone access. Wait for the wake prompt.
-2. Say **“Alexa, turn on the light”**. Pause, then say **“Bulb off”**. Try **“Alexa, how are you?”** to dictate. The bulb is virtual.
+1. Every opening shows the name screen. Enter **Raju** or another name, or keep the prefilled name. Tap **Save and Continue**, allow microphone access and wait for the wake prompt.
+2. Say **“Raju bulb on”** and **“Raju bulb off”** to control the virtual light without changing your transcript. Say **“Raju what are you doing”** to append **raju what are you doing**.
 3. After ten consecutive seconds without accepted speech, say the name again. The bulb stays as it was. Tap the microphone to stop at any time.
 4. Use **Test my wake word** and say only the name. If the engine hears the same alternative three times, you can approve it as another wake phrase. Choose a distinctive name if recognition is inconsistent. **Change name** clears an earlier alias when the name changes.
-5. Edit or copy the transcript before refreshing. A new page starts with a blank transcript, the light off and, for returning users, the microphone off until tapped.
+5. Edit or copy the transcript before refreshing. A new page starts with a blank transcript, the light off and the microphone off until you continue.
 
 ## Choosing a listening mode
+
+- **Keep the spoken name in notes** is on by default. Addressed notes use lowercase words, the chosen name and no automatic punctuation. When a recognizer splits the name from the following phrase, the name carries forward once for up to 0.85 seconds. Commands never write their wake word. Uncheck this option for automatic sentence formatting without the name. Follow-ups without a name still use sentence formatting.
 
 - Select **Text only** to dictate commands as plain text. This also disables spoken editing. Uncheck it to restore voice actions. In normal mode, say “type bulb off” to write those words once.
 - In **Microphone & audio test**, enable **Require trained wake pattern** after saving three name samples. Say your name for the assistant alone and wait for Listening. Say the command next. This mode rejects a spoken prefix alone as a way to open a session. It cannot authenticate a speaker. Both switches reset the listening window and apply to this tab until reload.
@@ -73,11 +75,8 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-  A[Open] --> B{Saved name?}
-  B -->|No| C[Name setup]
-  B -->|Yes| D[Tap microphone]
+  A[Open] --> C[Confirm or change assistant name]
   C --> E[Permission and model load]
-  D --> E
   E --> F[Standby]
   F -->|Name at start| G[Listening]
   G --> H{Full command?}
@@ -96,7 +95,7 @@ One selected model runs open vocabulary recognition, a lighting grammar, a short
 
 The input gate checks periodicity, signal crossings and an adaptive noise estimate. The browser supplies noise suppression and echo cancellation where supported. Optional enrollment uses 20 ms normalized spectral features and dynamic time warping. Multiple examples must agree. Raw enrollment audio is discarded. Treat saved acoustic patterns as sensitive. They are for phrase matching, not identity authentication. The app may activate for another person, TV or playback.
 
-The monotonic clock counts captured samples. A time map restores skipped silence. Eligibility uses the start of the next recognized utterance relative to the previous final word end. Exactly ten seconds is outside the window. The display uses partial progress and can lag or briefly show standby before slow final results arrive. The acoustic timestamps are estimates. Punctuation and capitalization use simple English rules. See site/config.js for the timeout, three confidence thresholds, capture settings and animation duration. All other behavior is fixed. Add new intents in site/session.js and handlers in site/app.js.
+The monotonic clock counts captured samples. A time map restores skipped silence. Eligibility uses the start of the next recognized utterance relative to the previous final word end. Exactly ten seconds is outside the window. The display uses partial progress and can lag or briefly show standby before slow final results arrive. The acoustic timestamps are estimates. Punctuation and capitalization use simple English rules. See site/config.js for the timeout, three confidence thresholds, capture settings and animation duration. Add new intents in site/session.js and handlers in site/app.js.
 
 ## Privacy and limitations
 
@@ -155,6 +154,6 @@ The command parser keeps low-confidence directions from passing on the strength 
 
 Run the build and browser commands above. The workflow requires both the Node suite and the browser suite to succeed before publication. The new matrix combines eight names, three device nouns, two directions, ten word orders, three politeness forms and ten timing, literal and negation variants. It supplements the original 1,300 cases. A separate set of 1,000 seeded noise inputs checks the signal gate after calibration. These tests do not measure speech recognition accuracy.
 
-The browser suite also runs tests/replay.py. It renders twelve synthetic phrases into 16 kHz packets at the capture boundary, waits for all decoder messages and checks both the lamp and the actual text box after each phrase. The earlier live Web Audio test still covers the worklet. All decoders share one Vosk model and can make correlated mistakes. Short-command recovery discards weak auxiliary directions below 0.60 only when the narrow pass has strong aligned evidence and both other grammars recognize the wake and appliance. The mean word score describes the chosen words only.
+The browser suite also runs tests/replay.py. It renders eighteen synthetic phrases across Alexa and Raju into 16 kHz packets at the capture boundary, waits for all decoder messages and checks both the lamp and the actual text box after each phrase. The earlier live Web Audio test still covers the worklet. All decoders share one Vosk model and can make correlated mistakes. Short-command recovery discards weak auxiliary directions below 0.60 only when the narrow pass has strong aligned evidence and both other grammars recognize the wake and appliance. The mean word score describes the chosen words only.
 
 For a real-room check, use fresh speech after training. Repeat each command in quiet, with a fan, and with nearby talking at multiple distances. Record missed wakes, wrong actions, literal-text errors, false wakes per idle hour and the delay to the visible result separately. Compare both English models. Avoid sharing other people's voices without consent.

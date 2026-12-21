@@ -479,3 +479,83 @@ for (let seed = 1; seed <= 1000; seed++) {
     assert.equal(level.process(new Float32Array(1600)).speech, false)
   })
 }
+
+import { verifyNamedPhrase } from '../site/engine.js'
+for (const name of ['raju', 'siri', 'alexa', 'nova', 'my assistant']) {
+  test(name + ' keeps addressed questions and excludes bulb commands', () => {
+    const d = device(name),
+      opts = { includeName: true }
+    d.say(name + ' bulb on', opts)
+    d.say(name + ' bulb off', opts)
+    assert.deepEqual(d.commands, [true, false])
+    assert.equal(d.notes.value, '')
+    d.say(name + ' what are you doing', opts)
+    assert.equal(d.notes.value, name + ' what are you doing')
+    d.say(name + ' bulb on', opts)
+    assert.equal(d.notes.value, name + ' what are you doing')
+    d.say('hello there', opts)
+    assert.equal(d.notes.value, name + ' what are you doing Hello there.')
+  })
+  test(name + ' keeps a split prefix once', () => {
+    const d = device(name),
+      opts = { includeName: true }
+    d.say(name, opts)
+    d.say('what are you doing', opts)
+    d.say('what are you doing', opts)
+    assert.equal(
+      d.notes.value,
+      name + ' what are you doing What are you doing?',
+    )
+  })
+}
+test('short name recovery requires agreement and rejects conflicting commands', () => {
+  const names = [['raju']],
+    on = tokens('raju bulb on'),
+    raw = tokens('roger male body')
+  assert.deepEqual(verifyNamedPhrase(raw, on, on, on, names), on)
+  for (const check of [
+    [],
+    tokens('raju bulb off'),
+    tokens('siri bulb on'),
+    tokens('raju bulb on', 1),
+  ])
+    assert.equal(verifyNamedPhrase(raw, on, check, on, names), null)
+  for (const words of [
+    'type bulb on',
+    'raju bulb off',
+    'raju not now',
+    'raju delete text',
+    'raju do not turn on the bulb',
+  ])
+    assert.equal(verifyNamedPhrase(tokens(words), on, on, on, names), null)
+})
+test('named transcript is silent before a wake or after timeout', () => {
+  const d = device('Raju')
+  const opts = { includeName: true, verifiedOnly: true }
+  d.say('alexa bulb on', opts)
+  d.say('what are you doing', opts)
+  d.say('raju bulb on', opts)
+  d.session.final(tokens('bulb off', d.session.lastEnd + 10), opts)
+  d.session.final(tokens('hello', d.session.lastEnd + 1), opts)
+  assert.deepEqual(d.commands, [true])
+  assert.equal(d.notes.value, '')
+})
+
+test('a short name split into two weak tokens requires aligned content', () => {
+  const question = tokens('raju what are you doing')
+  const raw = [
+    { word: 'broad', conf: 0.65, start: 0, end: 0.18 },
+    { word: 'you', conf: 0.57, start: 0.18, end: 0.3 },
+    ...question.slice(1),
+  ]
+  const names = [['raju']]
+  assert.deepEqual(
+    verifyNamedPhrase(raw, question, question, question, names),
+    question,
+  )
+  assert.equal(
+    verifyNamedPhrase(raw, question, question.slice(0, 3), question, names),
+    null,
+  )
+  assert.equal(verifyNamedPhrase(raw, question, [], question, names), null)
+})

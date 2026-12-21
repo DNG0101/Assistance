@@ -167,7 +167,14 @@ export class Session {
       this.set('ACTIVE_LISTENING')
     }
     const body = words.slice(count)
-    if (!body.length) return 'Name recognized'
+    // A recognizer can finalize the name just before the rest of the phrase.
+    if (!body.length) {
+      this.nameEnd = end
+      return 'Name recognized'
+    }
+    const named =
+      count > 0 || (start >= this.nameEnd && start - this.nameEnd <= 0.85)
+    this.nameEnd = undefined
 
     const text = body.map((w) => w.word).join(' ')
     const literal = options.literalOnly
@@ -247,9 +254,13 @@ export class Session {
     if (power === null && !(score(body) >= config.dictationConfidence))
       return 'Low dictation confidence'
     this.deadline = end + config.silenceSeconds
-    if (power === null)
-      this.set('TRANSCRIBING', literal || sentence(text))
-    else {
+    if (power === null) {
+      const note =
+        options.includeName && named && !literal
+          ? this.names[0].join(' ') + ' ' + text
+          : literal || sentence(text)
+      this.set('TRANSCRIBING', note)
+    } else {
       this.set('COMMAND_PROCESSING')
       this.set('COMMAND_EXECUTED', power)
     }

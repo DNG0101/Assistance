@@ -480,6 +480,7 @@ function listen(run, fail) {
         actionConflict(joined, original, run.session.names)
       const outcome = run.session.final(joined, {
         verifiedOnly: true,
+        includeName: $('includeName').checked,
         blocked: conflict,
         patternOnly: $('patternOnly').checked,
         literalOnly: $('literalOnly').checked,
@@ -544,7 +545,7 @@ function listen(run, fail) {
           format(hints) +
           '” · Second pass “' +
           format(check) +
-          (recovered ? '” · Short command “' + format(joined) + '”' : '”') +
+          (recovered ? '” · Verified phrase “' + format(joined) + '”' : '”') +
           ' · Mean word confidence ' +
           score +
           '% · ' +
@@ -909,7 +910,7 @@ document.documentElement.style.setProperty(
   '--speed',
   config.transitionMs + 'ms',
 )
-setup()
+setup(true)
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker
     .register('./sw.js')

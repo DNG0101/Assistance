@@ -98,17 +98,32 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
     JSON.stringify(grammar(run.name, run.alias)),
   )
   // A small vocabulary preserves weak final syllables in short commands.
+  // For short names keep the wake and appliance together in the
+  // small grammar. Slower pitch adjustment preserves their boundary.
+  const brief = normalize(run.name).length <= 4
+  const shortSize = brief ? 1500 : 1350
   const short = new model.KaldiRecognizer(
     rate,
-    JSON.stringify([
-      'bulb on',
-      'bulb off',
-      'light on',
-      'light off',
-      'type',
-      'do not',
-      '[unk]',
-    ]),
+    JSON.stringify(
+      brief
+        ? [
+            normalize(run.name),
+            'bulb on',
+            'bulb off',
+            'do not',
+            'type',
+            '[unk]',
+          ]
+        : [
+            'bulb on',
+            'bulb off',
+            'light on',
+            'light off',
+            'type',
+            'do not',
+            '[unk]',
+          ],
+    ),
   )
   let shortFrames = 0,
     shortWords = []
@@ -176,8 +191,8 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
           })
     short.acceptWaveformFloat(
       Float32Array.from(
-        { length: 1350 },
-        (_, i) => packet.data[Math.floor((i * 1600) / 1350)],
+        { length: shortSize },
+        (_, i) => packet.data[Math.floor((i * 1600) / shortSize)],
       ),
       rate,
     )
@@ -268,6 +283,14 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
       )
       const credible = (seq) =>
         seq.filter((w) => !/^(on|off)$/.test(w.word) || w.conf >= 0.6)
+      const named = brief
+        ? verifyNamedPhrase(original, candidates, check, narrow, wakeNames)
+        : null
+      if (named) {
+        onFinal(named, credible(candidates), credible(check), original, true)
+        while (segments.length > 1 && segments[1].at <= end) segments.shift()
+        continue
+      }
       const recovered = run.pitch
         ? recoverShort(
             result,
@@ -298,8 +321,8 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
     for (const w of e.result.result || [])
       shortWords.push({
         ...w,
-        start: (w.start * 1600) / 1350,
-        end: (w.end * 1600) / 1350,
+        start: (w.start * 1600) / shortSize,
+        end: (w.end * 1600) / shortSize,
       })
     shortWords = shortWords.slice(-64)
     drain()
@@ -903,4 +926,87 @@ export function actionConflict(words, other, names) {
     a.kind !== 'literal' &&
     JSON.stringify(a) !== JSON.stringify(b)
   )
+}
+
+// Require aligned wake evidence from all three constrained passes. Keep
+// open-vocabulary note content, and never infer a missing on/off syllable.
+export function verifyNamedPhrase(words, hints, check, narrow, names) {
+  const name = names[0].join(' ')
+  if (
+    !words.length ||
+    !check.length ||
+    ![hints, check, narrow].every(
+      (seq) =>
+        seq[0]?.word === name &&
+        seq[0].conf >= 0.9 &&
+        Math.abs(seq[0].start - words[0].start) < 0.16 &&
+        Math.abs(seq[0].end - check[0].end) < 0.16,
+    )
+  )
+    return null
+  const n = words.findIndex((w) => Math.abs(w.end - check[0].end) < 0.11)
+  if (n < 0 || n > 1 || words.length <= n + 1) return null
+  const raw = phrase(words),
+    body = words.slice(n + 1)
+  const content = phrase(body)
+  if (
+    /\b(type|write|dictate|delete|replace|clear|undo|redo)\b/.test(raw) ||
+    action(content)
+  )
+    return null
+  const tail = narrow.slice(1)
+  if (tail.length === 2 && intent(phrase(tail)) !== null) {
+    if (
+      body.length > 2 ||
+      !tail.every((w) => w.conf >= 0.85) ||
+      Math.abs(tail[1].end - words.at(-1).end) > 0.21 ||
+      Math.abs(tail[0].start - body[0].start) > 0.18 ||
+      blocked(words, tail) ||
+      [hints, check].some(
+        (seq) =>
+          seq[1]?.word !== tail[0].word ||
+          !(seq[1].conf >= 0.85) ||
+          Math.abs(seq[1].start - tail[0].start) > 0.17 ||
+          blocked(
+            seq.filter((w) => !/^(on|off)$/.test(w.word) || w.conf >= 0.6),
+            tail,
+          ) ||
+          /\b(type|write|dictate)\b/.test(phrase(seq)),
+      )
+    )
+      return null
+    if (
+      words[0].word[0] !== name[0] &&
+      ![hints, check].every(
+        (seq) =>
+          phrase(seq) === phrase(narrow) && seq.every((w) => w.conf >= 0.9),
+      )
+    )
+      return null
+    return narrow
+  }
+  // A short name can be split into two weak tokens. Require a third
+  // aligned content word before accepting that boundary.
+  const split =
+    n === 1 &&
+    words.slice(0, 2).every((w) => w.conf < 0.8) &&
+    words[0].word.includes(name[0]) &&
+    words[1].end - words[0].start < 0.85
+  if (
+    (!split && (n !== 0 || words[0].word[0] !== name[0])) ||
+    body.length < 2 ||
+    /\b(bulb|lights?|on|off)\b/.test(content) ||
+    body.filter((w) =>
+      check
+        .slice(1)
+        .some(
+          (v) =>
+            v.word === w.word &&
+            Math.abs(v.end - w.end) < 0.12 &&
+            v.conf >= 0.85,
+        ),
+    ).length < (split ? 3 : 2)
+  )
+    return null
+  return [check[0], ...body]
 }

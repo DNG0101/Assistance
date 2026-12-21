@@ -36,13 +36,16 @@
           />
         </svg>
         <h1>What would you like to call your assistant?</h1>
-        <p>Say this name before a note or a light command.</p>
+        <p>
+          Try “Raju bulb on” or “Raju bulb off”. Other words go into your
+          transcript with the name.
+        </p>
         <label for="name">Assistant name</label>
         <input
           id="name"
           required
           maxlength="40"
-          placeholder="Try Alexa, Jarvis or Friday"
+          placeholder="Try Raju, Alexa or Friday"
           autocomplete="off"
           spellcheck="false"
         />
@@ -217,6 +220,10 @@
               <button id="copy">Copy</button><button id="clear">Clear</button>
             </div>
           </div>
+          <label class="option"
+            ><input type="checkbox" id="includeName" checked /> Keep the spoken
+            name in notes</label
+          >
           <label class="option"
             ><input type="checkbox" id="literalOnly" /> Text only · Write
             commands as words</label

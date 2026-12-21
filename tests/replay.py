@@ -7,10 +7,10 @@ def replay(page):
         ("Bulb on", "OFF", ""),
         ("Alexa, bulb on", "ON", ""),
         ("Type bulb off", "ON", "bulb off"),
-        ("Alexa, how are you", "ON", "bulb off How are you?"),
-        ("Delete last word", "ON", "bulb off How are"),
-        ("Undo", "ON", "bulb off How are you?"),
-        ("Clear the text box", "ON", "bulb off How are you?"),
+        ("Alexa, how are you", "ON", "bulb off alexa how are you"),
+        ("Delete last word", "ON", "bulb off alexa how are"),
+        ("Undo", "ON", "bulb off alexa how are you"),
+        ("Clear the text box", "ON", "bulb off alexa how are you"),
         ("Confirm clear", "ON", ""),
         ("Bulb off", "OFF", ""),
         ("Alexa, do not turn on the light", "OFF", ""),
@@ -58,8 +58,23 @@ def replay(page):
         }
       }
     })()""")
+    check_clips(page, "Alexa", clips)
+    note = "raju what are you doing"
+    check_clips(page, "Raju", [
+        ("Raju bulb on", "ON", ""),
+        ("Raju bulb off", "OFF", ""),
+        ("Raju what are you doing", "OFF", note),
+        ("Raju, bulb on", "ON", note),
+        ("Raju, bulb off", "OFF", note),
+        ("Raju, what are you doing", "OFF", note + " " + note),
+    ])
+
+
+def check_clips(page, name, clips):
     page.reload()
-    page.click("#mic")
+    page.wait_for_selector("#setup")
+    page.fill("#name", name)
+    page.click(".primary")
     page.wait_for_selector("body[data-state=STANDBY]")
     page.click("#audio summary")
     failures=[]
