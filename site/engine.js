@@ -85,7 +85,7 @@ export async function load(run, fail) {
   }
 }
 
-function captureInput(run) {
+export function captureInput(run) {
   const { ctx, stream } = run
   const source = ctx.createMediaStreamSource(stream)
   const high = ctx.createBiquadFilter()

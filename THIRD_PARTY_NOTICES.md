@@ -9,3 +9,12 @@ The build fetches the following inputs and checks their SHA-256 digests.
 The deployment includes Apache.txt and uuid.txt alongside these notices. The Python build expects the Debian or Ubuntu common-licenses package.
 
 Test only, excluded from the site: [Vosk API example recording](https://github.com/alphacep/vosk-api/tree/master/python/example), eSpeak NG via espeakng-loader, Pillow and Playwright. No real user recordings are distributed.
+
+
+- [Transformers.js 2.17.2](https://github.com/huggingface/transformers.js/tree/2.17.2),
+  Apache-2.0, and bundled ONNX Runtime Web 1.14.0 (MIT), used by the local
+  Whisper worker. Published browser bundle and WASM files are copied without
+  modification; package license files are retained.
+- [Xenova/whisper-tiny.en](https://huggingface.co/Xenova/whisper-tiny.en/tree/587f87336f46d17831cc9a2539389bef5f082537),
+  Apache-2.0, quantized pretrained English model, pinned revision. No model
+  training or user recording is distributed.

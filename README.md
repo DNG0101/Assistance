@@ -269,3 +269,41 @@ to prevent a stale rerun overwriting the website. GitHub's concurrency queue
 may replace a waiting deployment with a newer one; historical cancelled runs
 remain in Actions history. No failed tests are ignored. No remote speech
 service is required for automated native API tests.
+
+
+### Pretrained local Whisper recognition (no enrollment)
+
+The additional Local Whisper AI engine uses the quantized Xenova/whisper-tiny.en
+model through Transformers.js 2.17.2 in a dedicated module worker. The build
+bundles the runtime, WASM and model at an immutable upstream revision. The
+model files are checked against Git/LFS object digests; the service worker
+verifies and lazily caches the resulting same-origin files. No microphone
+audio is sent to Hugging Face or any external inference API. The first use
+requires a substantial model/runtime download. This model is English-only.
+Browser speech remains the default; select Local Whisper AI when the browser
+service misunderstands your voice. Vosk remains available as a fallback.
+
+The local utterance buffer uses pre-roll, a speech qualification gate,
+600 ms of endpoint silence and a bounded 12-second window. At most one
+inference and two queued segments are retained; generation checks discard
+stale results after reset. ON/OFF commands use the shared complete-utterance
+NLP router. The browser engine also checks alternate hypotheses with polarity
+and negation vetoes. No alternative can execute arbitrary transcript edits.
+
+Upstream implementation references inspected:
+- JSVoice CommandProcessor, CommandManager, VadPlugin and local-asr worker:
+  separate command parsing, VAD, asynchronous model lifecycle.
+- Whisper Web worker and AudioUtils: one reusable pipeline, quantization,
+  worker messages, normalized PCM.
+- TensorFlow.js speech-commands browser FFT recognizer/extractor: fixed audio
+  windows, unknown/noise rejection and suppression of duplicate detections.
+- Sherpa-ONNX streaming and keyword-spotter microphone examples: endpoint
+  rules, sample-rate normalization, separate keyword/recognition decisions.
+- whisper.cpp command, stream and WASM examples: guided command vocabulary,
+  bounded windows, silence endpoints, local WASM and model portability.
+
+Actual neural integration here is Whisper through Transformers.js; the
+TensorFlow.js and Sherpa-ONNX models and whisper.cpp binary are not separately
+bundled. They would duplicate audio/model compute, require additional model
+files, and do not provide a universal accuracy guarantee. The existing
+optional acoustic enrollment is retained but not required.

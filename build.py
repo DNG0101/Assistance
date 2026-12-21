@@ -109,6 +109,10 @@ for size in (192, 512):
     icon.save(out / f"{size}.png")
 
 
+from whisper_assets import build_whisper
+build_whisper(out)
+
+
 def sha(file):
     return digest((out / file).read_bytes())
 
@@ -124,11 +128,12 @@ if (out / "app.js").exists():
                 "ENGINE_HASH", base64.b64encode(bytes.fromhex(sha("vosk.js"))).decode()
             )
         )
-    files = {p.name: sha(p.name) for p in sorted(out.iterdir()) if p.name != "sw.js"}
+    files = {p.relative_to(out).as_posix(): digest(p.read_bytes())
+             for p in sorted(out.rglob("*")) if p.is_file() and p != out / "sw.js"}
     sw = out / "sw.js"
     sw.write_text(
         sw.read_text()
         .replace("ASSET_MAP", json.dumps(files))
         .replace("BUILD_ID", digest((str(files) + sw.read_text()).encode())[:16])
     )
-    assert sum(p.stat().st_size for p in out.iterdir()) < 95_000_000
+    assert sum(p.stat().st_size for p in out.rglob("*") if p.is_file()) < 250_000_000

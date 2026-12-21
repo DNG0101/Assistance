@@ -3,7 +3,8 @@ import { distance, matches, classify, validProfile, commandScores } from './acou
 import { config } from './config.js'
 import { cleanName, normalize, Session, wakePrefix } from './session.js'
 import { load, connect, reconcile, actionConflict, blocked } from './engine.js'
-import { browserRecognizer, startBrowserSpeech, nlpPower } from './native.js'
+import { browserRecognizer, startBrowserSpeech, nlpPower, choosePower } from './native.js'
+import { connectWhisper } from './whisper.js'
 
 const $ = (id) => document.getElementById(id)
 const key = 'assistance:' + location.pathname.replace(/index\.html$/, '')
@@ -29,7 +30,7 @@ try {
   if (validProfile(saved?.controls?.on) && validProfile(saved?.controls?.off))
     controls = saved.controls
   personalMode = !!controls && saved?.personalMode === true
-  if (saved) speechMode = ['browser','device','offline'].includes(saved.speechMode) ? saved.speechMode : 'offline'
+  if (saved) speechMode = ['browser','device','offline','whisper'].includes(saved.speechMode) ? saved.speechMode : 'offline'
   if (['en-IN','en-US','en-GB','te-IN','hi-IN'].includes(saved?.speechLang)) speechLang=saved.speechLang
 } catch {}
 function save() {
@@ -121,6 +122,7 @@ function stop(message = '') {
     clearTimeout(run.timer)
     run.abort.abort()
     run.nativeStop?.()
+    run.whisperStop?.()
     clearInterval(run.nativeTick)
     run.capture?.port.close()
     run.model?.worker.terminate()
@@ -644,6 +646,28 @@ function listen(run, fail) {
     fail,
   )
 }
+function handleRecognized(run,raw,confidence,alternatives,start,end,source){
+  if(current!==run||run.reading||run.muted||end<=run.session.lastEnd)return
+  const literal=$('literalOnly').checked
+  const decision=literal?{power:null,blocked:false}:choosePower(raw,confidence,alternatives,[name,alias])
+  start=Math.max(start,run.session.lastEnd+0.001)
+  if(start>=end)return
+  if(decision.power!==null){
+    if(run.session.personalPower(decision.power,start,end))
+      $('help').textContent=(decision.power?'Bulb ON':'Bulb OFF')+' · '+source
+    return
+  }
+  if(decision.blocked&&!literal){
+    $('help').textContent='Command uncertain or negated. No change.'
+    return
+  }
+  const tokens=normalize(raw).split(' ').filter(Boolean)
+  if(!tokens.length)return
+  const conf=Number.isFinite(confidence)&&confidence>0?confidence:1
+  const words=tokens.map((word,i)=>({word,conf,start:start+(end-start)*i/tokens.length,end:start+(end-start)*(i+1)/tokens.length}))
+  const result=run.session.final(words,{verifiedOnly:true,includeName:$('includeName').checked,literalOnly:literal})
+  if(current===run)$('help').textContent=result||'Say “bulb on” or “bulb off”.'
+}
 function startNative() {
   const Ctor=browserRecognizer()
   const local=speechMode==='device'
@@ -670,30 +694,14 @@ function startNative() {
     $('notice').textContent='Browser speech unavailable ('+code+'). Switching to offline recognition.'
     start(false,true)
   }
-  const onText=(raw,final,confidence)=>{
+  const onText=(raw,final,confidence,alternatives)=>{
     if(current!==run || run.reading)return
     run.now=clock()
     $('result').textContent=(final?'Heard: ':'Hearing: ')+raw
     if(!final){$('help').textContent='Hearing: '+raw;return}
     if(run.now<run.cutoff)return
-    const power=$('literalOnly').checked?null:nlpPower(raw,[name,alias])
-    if(power!==null && !(confidence>0 && confidence<config.commandConfidence)){
-      const end=run.now
-      const start=Math.max(run.session.lastEnd+0.001,end-0.15)
-      if(start<end && run.session.personalPower(power,start,end)){
-        $('help').textContent=power?'Bulb ON · browser NLP':'Bulb OFF · browser NLP'
-        return
-      }
-    }
-    const tokens=normalize(raw).split(' ').filter(Boolean)
-    if(!tokens.length)return
-    const end=run.now
-    const start=Math.max(run.session.lastEnd+0.001,end-0.5)
-    if(start>=end)return
-    const conf=Number.isFinite(confidence)&&confidence>0?confidence:1
-    const words=tokens.map((word,i)=>({word,conf,start:start+(end-start)*i/tokens.length,end:start+(end-start)*(i+1)/tokens.length}))
-    const result=run.session.final(words,{verifiedOnly:true,includeName:$('includeName').checked,literalOnly:$('literalOnly').checked})
-    $('help').textContent=result||'Say “bulb on” or “bulb off”.'
+    const end=Math.max(run.now,run.session.lastEnd+0.01)
+    handleRecognized(run,raw,confidence,alternatives,end-0.15,end,'browser NLP')
   }
   const launch=()=>{
     if(current!==run)return
@@ -722,7 +730,8 @@ function startNative() {
 async function start(quick = false, fallback = false) {
   if (current) return
   if (document.hidden) return stop('Open this tab before starting the microphone.')
-  if (!quick && !fallback && !personalMode && speechMode!=='offline') return startNative()
+  const whisper=!quick&&!fallback&&!personalMode&&speechMode==='whisper'
+  if (!quick && !fallback && !personalMode && !whisper && speechMode!=='offline') return startNative()
   const localOnly = quick === true || (personalMode && !!controls)
   if (
     !navigator.mediaDevices?.getUserMedia ||
@@ -744,6 +753,7 @@ async function start(quick = false, fallback = false) {
     controls,
     phrases: [],
     localOnly,
+    whisper,
     directPower: fallback,
   })
   const fail = (message) => {
@@ -842,7 +852,41 @@ async function start(quick = false, fallback = false) {
         ),
       120000,
     )
-    if (localOnly) {
+    if (whisper) {
+      clearTimeout(run.timer)
+      await run.ctx.audioWorklet.addModule('capture.js')
+      if(current!==run)return
+      run.now=0
+      run.commandUntil=0
+      run.session=session(run)
+      show('MODEL_LOADING','Preparing local Whisper AI…')
+      const fallbackLocal=message=>{
+        if(current!==run)return
+        stop()
+        $('notice').textContent='Whisper unavailable ('+message+'). Switching to offline Vosk.'
+        start(false,true)
+      }
+      await connectWhisper(run,{
+        onReady:()=>{if(current===run){
+          $('notice').textContent='Local Whisper AI · no training · English'
+          show('ACTIVE_LISTENING','Say “bulb on” or “bulb off”.')
+        }},
+        onFrame:(now,level,info)=>{
+          if(current!==run)return
+          run.now=now
+          $('level').value=level
+          $('monitor').textContent=run.input+' · Whisper AI · '+(info.speech?'Speech detected':'Listening')
+        },
+        onText:(raw,start,end)=>{
+          if(current!==run)return
+          $('result').textContent='Heard: '+raw
+          handleRecognized(run,raw,undefined,[],start,end,'local Whisper AI')
+        },
+        onStatus:message=>{if(current===run)$('help').textContent=message},
+        onError:fallbackLocal
+      })
+      return
+    } else if (localOnly) {
       await run.ctx.audioWorklet.addModule('capture.js')
     } else {
       await load(run, fail)
@@ -890,7 +934,7 @@ $('setup').onsubmit = (e) => {
 }
 $('mic').onclick = () => (current ? stop() : start())
 $('quickBulb').onclick = () => {
-  if (current?.session && !current.native && !current.training) return beginTraining(true,true)
+  if (current?.session && !current.native && !current.whisper && !current.training) return beginTraining(true,true)
   if (current) stop()
   start(true)
 }
@@ -949,7 +993,7 @@ for (const id of ['literalOnly', 'patternOnly', 'personalMode'])
       save()
     }
     if (!current?.session) return
-    if (current.native && id==='personalMode' && personalMode) {
+    if ((current.native||current.whisper) && id==='personalMode' && personalMode) {
       stop()
       start()
       return
@@ -964,7 +1008,7 @@ for (const id of ['literalOnly', 'patternOnly', 'personalMode'])
     current.partial = ''
     current.phrases = []
     current.session = session(current)
-    current.resetDetector()
+    current.resetDetector?.()
   }
 $('teach').onclick = () => beginTraining(true)
 $('test').onclick = () => beginTraining(false)

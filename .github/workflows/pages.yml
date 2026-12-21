@@ -37,7 +37,8 @@ jobs:
             .cache/india.zip
             .cache/uuid.tgz
             .cache/test.wav
-          key: assistance-inputs-v1-${{ hashFiles('build.py', 'tests/fetch.py') }}
+            .cache/whisper
+          key: assistance-inputs-v2-${{ hashFiles('build.py', 'whisper_assets.py', 'tests/fetch.py') }}
       - name: Install pinned test dependencies
         run: |
           python -m pip install -r requirements.txt
@@ -49,6 +50,8 @@ jobs:
           node --check dist/speech-worker.js
       - name: Test no-training browser speech and NLP
         run: python -u tests/native_browser.py
+      - name: Test actual local Whisper inference
+        run: python -u tests/whisper_browser.py
       - name: Test offline microphone, bulb and dictation audio
         run: python -u tests/browser.py
       - name: Upload verified site

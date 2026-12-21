@@ -23,7 +23,7 @@ self.oninstall = (event) =>
     (async () => {
       const cache = await caches.open(version)
       for (const name of Object.keys(files)) {
-        if (name.endsWith('.tar.gz')) {
+        if (name.endsWith('.tar.gz') || name.startsWith('whisper/')) {
           // Carry forward verified model files across UI-only upgrades.
           const old = await caches.match(new URL(name, self.registration.scope))
           if (old && (await matches(old.clone(), name)))

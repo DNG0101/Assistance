@@ -585,3 +585,26 @@ test('duplicate native finals cannot repeat a voice action',()=>{
   assert.equal(seen,1)
   stop()
 })
+
+
+import {choosePower} from '../site/native.js'
+import {UtteranceBuffer} from '../site/utterance.js'
+test('alternative recognition only recovers a supported, unambiguous power intent',()=>{
+  assert.deepEqual(choosePower('well on',.8,[{text:'bulb on',confidence:.7}]),{power:true,blocked:false})
+  assert.equal(choosePower('bulb on',.8,[{text:'bulb off',confidence:.7}]).blocked,true)
+  assert.equal(choosePower('do not turn on the light',.9,[{text:'bulb on',confidence:.9}]).power,null)
+  assert.equal(choosePower('hello there',.9,[{text:'bulb on',confidence:.9}]).power,null)
+  assert.equal(choosePower('bulb off',.2,[]).blocked,true)
+})
+test('Whisper utterances preserve pre-roll, require voiced frames and stop at silence',()=>{
+  const b=new UtteranceBuffer(),packet=new Float32Array(1600).fill(.1)
+  for(let i=1;i<=3;i++)assert.equal(b.add(packet,i/10,false,false),null)
+  for(let i=4;i<=6;i++)assert.equal(b.add(packet,i/10,true,true),null)
+  for(let i=7;i<=11;i++)assert.equal(b.add(packet,i/10,false,false),null)
+  const segment=b.add(packet,1.2,false,false)
+  assert.ok(segment)
+  assert.equal(segment.pcm.length,8*1600)
+  assert.equal(segment.end,.6)
+  assert.ok(segment.start<.1)
+  for(let i=13;i<=40;i++)assert.equal(b.add(packet,i/10,true,false),null)
+})

@@ -31,6 +31,27 @@ export function nlpPower(value, names = []) {
   if (/^(?:బల్బ్|బల్బు|లైట్|దీపం) (?:ఆఫ్|ఆఫ్ చేయి|ఆఫ్ చేయండి|ఆర్పు)$/.test(text)) return false
   return null
 }
+// Alternative hypotheses can rescue a short command only when the
+// highest-ranked text has device/direction evidence, with no polarity conflict.
+export function choosePower(raw,confidence,alternatives=[],names=[]){
+  const first=nlpPower(raw,names)
+  const text=normalizeSpeech(raw)
+  if (/\b(?:not|no|never|dont|cannot|cant|wont|without|if|why|how|what|said|say|type|write|dictate|instead)\b/.test(text))
+    return {power:null,blocked:true}
+  const good=c=>!Number.isFinite(c)||c===0||c>=0.5
+  const votes=alternatives.slice(0,3).filter(a=>good(a.confidence))
+    .map(a=>nlpPower(a.text,names)).filter(p=>p!==null)
+  if(first!==null){
+    if(!good(confidence)||votes.some(p=>p!==first))return {power:null,blocked:true}
+    return {power:first,blocked:false}
+  }
+  if(!/\b(?:bulb|light|lights|lamp|well|ball|bowl)\b/.test(text)||
+     !/\b(?:on|off)\b/.test(text)||text.split(' ').length>6)return {power:null,blocked:false}
+  if(!votes.length||votes.some(p=>p!==votes[0]))return {power:null,blocked:votes.length>0}
+  const polarity=/\boff\b/.test(text)?false:true
+  if(votes[0]!==polarity||/\bon\b/.test(text)&&/\boff\b/.test(text))return {power:null,blocked:true}
+  return {power:votes[0],blocked:false}
+}
 export function browserRecognizer(scope = globalThis) {
   return scope.SpeechRecognition || scope.webkitSpeechRecognition || null
 }

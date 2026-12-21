@@ -56,7 +56,13 @@ try:
         page.evaluate("mockSpeech.emit('bulb off',true,.2,4)")
         expect(page.locator("#power")).to_have_text("ON")
         page.evaluate("mockSpeech.onend()")
-        page.wait_for_function("mockSpeech.starts===2")
+        # Poll via the supported evaluate API, not wait_for_function's
+        # string evaluator (blocked by the production CSP).
+        for _ in range(100):
+            if page.evaluate("mockSpeech.starts===2"):
+                break
+            page.wait_for_timeout(50)
+        assert page.evaluate("mockSpeech.starts===2"), "Native speech did not restart"
         page.evaluate("mockSpeech.emit('bulb off')")
         expect(page.locator("#power")).to_have_text("OFF")
         page.click("#mic")
