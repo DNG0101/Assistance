@@ -100,7 +100,7 @@ with sync_playwright() as p:
         time.monotonic() - started,
     )
     assert page.input_value("#text") == ""
-    page.click("summary")
+    page.click("#audio summary")
     assert page.locator("#device").count() == 1
     assert page.evaluate("document.body.scrollWidth<=innerWidth")
     page.click("#teach")
@@ -135,10 +135,16 @@ with sync_playwright() as p:
     assert page.evaluate(
         "!JSON.parse(localStorage.getItem('assistance:/dist/')).controls"
     )
-    page.click("summary")
+    page.click("#audio summary")
     page.fill("#text", "Editable")
     page.click("#clear")
     assert page.input_value("#text") == ""
+    page.click("#undo")
+    assert page.input_value("#text") == "Editable"
+    page.click("#redo")
+    assert page.input_value("#text") == ""
+    page.click("#commands summary")
+    assert page.evaluate("document.body.scrollWidth<=innerWidth")
     page.click("#mic")
     assert page.evaluate("track.readyState==='ended'")
     page.reload()

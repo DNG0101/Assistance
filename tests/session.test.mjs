@@ -435,3 +435,4 @@ test('quiet speech at startup is not treated as room noise', () => {
     assert.equal(level.process(wave).above, true)
   }
 })
+import './commands.mjs'

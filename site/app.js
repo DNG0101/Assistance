@@ -1,3 +1,4 @@
+import { Notes, colors } from './actions.js'
 import { distance, matches, classify, validProfile } from './acoustic.js'
 import { config } from './config.js'
 import { cleanName, normalize, Session, wakePrefix } from './session.js'
@@ -89,6 +90,7 @@ function stop(message = '') {
   const run = current
   current = null
   if (run) {
+    if (run.reading) window.speechSynthesis.cancel()
     clearTimeout(run.timer)
     run.abort.abort()
     run.capture?.port.close()
@@ -108,21 +110,162 @@ function stop(message = '') {
   $('count').textContent = ''
   show(message ? 'ERROR_RECOVERY' : 'MICROPHONE_DISABLED', message)
 }
+const notes = new Notes()
+const box = $('text')
+let light = false,
+  brightness = 100,
+  color = 'gold',
+  timer,
+  timerEnd = 0
+let clearSnapshot = null
+function renderNotes() {
+  box.value = notes.value
+  box.scrollTop = box.scrollHeight
+  $('undo').disabled = !notes.undo.length
+  $('redo').disabled = !notes.redo.length
+}
+box.oninput = () => {
+  notes.change(box.value)
+  clearSnapshot = null
+  $('undo').disabled = !notes.undo.length
+  $('redo').disabled = true
+}
+function updateBulb(on) {
+  light = on
+  const lamp = document.querySelector('.lamp')
+  lamp.classList.toggle('lit', on)
+  lamp.style.setProperty('--level', String(brightness / 100))
+  lamp.style.setProperty('--light', colors[color])
+  $('power').textContent = on ? 'ON' : 'OFF'
+  $('lampInfo').textContent =
+    (on ? brightness + '% · ' + color : 'Say “turn on the light”') +
+    (timerEnd ? ' · Off at ' + new Date(timerEnd).toLocaleTimeString() : '')
+}
+function cancelTimer() {
+  clearTimeout(timer)
+  timerEnd = 0
+}
+function setLight(on) {
+  if (!on) cancelTimer()
+  updateBulb(on)
+}
+function readNotes(run) {
+  if (!box.value.trim()) return 'Transcript is empty.'
+  const voice = window.speechSynthesis
+    ?.getVoices()
+    .find((v) => v.localService && /^en/i.test(v.lang))
+  if (!voice) return 'An offline English voice is required.'
+  const speech = new SpeechSynthesisUtterance(box.value)
+  speech.voice = voice
+  run.reading = true
+  const finish = () => {
+    if (current !== run) return
+    run.reading = false
+    run.cutoff = run.now + 0.3
+    run.resetDetector()
+    run.session = session(run)
+    show('STANDBY')
+  }
+  speech.onend = speech.onerror = finish
+  window.speechSynthesis.speak(speech)
+  return 'Reading aloud. Tap the mic to stop.'
+}
+function execute(run, command) {
+  const { kind, value } = command
+  switch (kind) {
+    case 'prompt':
+      clearSnapshot = box.value
+      return 'Say “confirm clear” within 10 seconds or “cancel”.'
+    case 'clear':
+      if (clearSnapshot !== box.value) return 'Transcript changed. Ask again.'
+      clearSnapshot = null
+      return notes.edit(command)
+    case 'cancel':
+      clearSnapshot = null
+      return 'Cancelled.'
+    case 'select':
+      box.focus()
+      box.select()
+      return 'Transcript selected.'
+    case 'copy':
+      $('copy').click()
+      return 'Check the Copy button or browser permission.'
+    case 'read':
+      return readNotes(run)
+    case 'mute':
+      stop()
+      return ''
+    case 'commands':
+      return 'Dictation paused. Say “start dictation” to resume.'
+    case 'dictate':
+      return 'Dictation on.'
+    case 'toggle':
+      setLight(!light)
+      break
+    case 'status':
+      break
+    case 'brighter':
+      brightness = Math.min(100, brightness + 10)
+      setLight(true)
+      break
+    case 'dimmer':
+      brightness = Math.max(1, brightness - 10)
+      setLight(true)
+      break
+    case 'brightness':
+      if (value) brightness = value
+      setLight(value > 0)
+      break
+    case 'color':
+      color = value
+      setLight(true)
+      break
+    case 'timer':
+      if (!light) return 'The bulb is already off.'
+      cancelTimer()
+      timerEnd = Date.now() + value * 1000
+      timer = setTimeout(() => setLight(false), value * 1000)
+      updateBulb(light)
+      return 'Bulb will turn off in ' + value + ' seconds.'
+    case 'cancelTimer':
+      cancelTimer()
+      updateBulb(light)
+      return 'Timer cancelled.'
+    default:
+      return notes.edit(command)
+  }
+  return light ? 'Bulb on · ' + brightness + '% · ' + color : 'Bulb off'
+}
+for (const kind of ['undo', 'redo', 'clear'])
+  $(kind).onclick = () => {
+    clearSnapshot = null
+    notes.edit({ kind })
+    renderNotes()
+    box.focus()
+  }
+
 function session(run) {
   return new Session(
     name,
     (state, data) => {
       if (current !== run) return
+      if (state === 'VOICE_ACTION') {
+        const msg = execute(run, data)
+        if (current !== run) return
+        if (data.kind !== 'select' && data.kind !== 'copy') renderNotes()
+        run.commandUntil = run.now + (data.kind === 'prompt' ? 10 : 2.5)
+        show('COMMAND_EXECUTED', msg)
+        return
+      }
       if (state === 'COMMAND_EXECUTED') {
-        document.querySelector('.lamp').classList.toggle('lit', data)
-        $('power').textContent = data ? 'ON' : 'OFF'
+        setLight(data)
         run.commandUntil = run.now + 1.3
       }
       if (state === 'TRANSCRIBING') {
-        const box = $('text')
-        box.value += (box.value && !/\s$/.test(box.value) ? ' ' : '') + data
-        box.scrollTop = box.scrollHeight
+        notes.append(data)
+        renderNotes()
       }
+      if (state === 'STANDBY') clearSnapshot = null
       if (state !== 'SILENCE_MONITORING' || run.now >= run.commandUntil)
         show(state)
     },
@@ -239,11 +382,13 @@ function listen(run, fail) {
           db(info.rms) +
           ' dBFS · Estimated floor ' +
           db(info.floor) +
-          ' dBFS · Gain ' + info.gain.toFixed(1) + '× · Queue ' +
+          ' dBFS · Gain ' +
+          info.gain.toFixed(1) +
+          '× · Queue ' +
           info.lag.toFixed(1) +
           ' s'
       }
-      if (run.training) return
+      if (run.training || run.reading) return
       const left = run.session.remaining(now)
       if (now < run.pending) {
         $('count').textContent = 'Hearing speech…'
@@ -262,8 +407,8 @@ function listen(run, fail) {
       )
         show('ACTIVE_LISTENING')
     },
-    (words, hints) => {
-      if (current !== run || words[0].start < run.cutoff) return
+    (words, hints, check, original) => {
+      if (current !== run || run.reading || words[0].start < run.cutoff) return
       run.pending = 0
       run.partial = ''
       if (run.learning) return
@@ -274,11 +419,58 @@ function listen(run, fail) {
         words.at(-1).end <= run.acousticEnd + 0.2
       )
         return
-      const joined = reconcile(words, hints, name, alias)
-      const uncertain = hints.some((w) => w.word === 'bulb' && w.conf > 0.55)
+      let joined = reconcile(words, hints, name, alias)
+      // A repaired two-word command without any original control words
+      // needs a second agreeing pass or a saved personal pattern.
+      if (
+        !original.some((w) => /^(bulb|lights?|on|off)$/.test(w.word)) &&
+        joined.some((w) => /^(on|off)$/.test(w.word))
+      ) {
+        const direction = joined.find((w) => /^(on|off)$/.test(w.word))
+        if (
+          !check.some(
+            (w) =>
+              w.word === direction.word &&
+              w.conf >= 0.8 &&
+              Math.abs(w.end - direction.end) < 0.2,
+          ) ||
+          !check.some((w) => /^(bulb|lights?)$/.test(w.word) && w.conf >= 0.8)
+        )
+          joined = original
+      }
+      const literalHint = check.some(
+        (w) => /^(type|write|dictate)$/.test(w.word) && w.conf >= 0.85,
+      )
+      if (
+        literalHint &&
+        !joined.some((w) => /^(type|write|dictate)$/.test(w.word)) &&
+        joined.some((w) =>
+          /^(bulb|lights?|clear|delete|undo|redo)$/.test(w.word),
+        )
+      ) {
+        $('help').textContent = 'Please repeat the complete instruction.'
+        return
+      }
+      const uncertain = hints.some(
+        (w) => /^(bulb|lights?)$/.test(w.word) && w.conf > 0.55,
+      )
+      const conflict =
+        blocked(words, hints) ||
+        blocked(original, hints) ||
+        (check.some((w) => /^(bulb|lights?)$/.test(w.word)) &&
+          check.every((w) => w.conf >= 0.8) &&
+          blocked(joined, check))
       const outcome = run.session.final(joined, {
-        blocked: blocked(words, hints),
-        uncertain: uncertain && hints.length <= 3 && !blocked(words, hints),
+        verifiedOnly: true,
+        blocked: conflict,
+        uncertain:
+          (uncertain &&
+            hints.length <= 7 &&
+            !hints.some((w) => w.word === '[unk]')) ||
+          (check.length <= 5 &&
+            check.some((w) => /^(bulb|lights?)$/.test(w.word)) &&
+            check.some((w) => /^(on|off)$/.test(w.word)) &&
+            check.every((w) => w.conf >= 0.85)),
         trained: (body) => {
           if (!run.controls || !uncertain) return null
           const p = run.phrases.find(
@@ -293,7 +485,7 @@ function listen(run, fail) {
           const power = classify(run.controls, sample)
           const opposite = power ? 'off' : 'on'
           if (
-            [...body, ...hints].some(
+            [...body, ...hints, ...check].some(
               (w) => w.word === opposite && w.conf >= 0.6,
             )
           )
@@ -301,6 +493,15 @@ function listen(run, fail) {
           return power
         },
       })
+      if (current !== run) return
+      if (
+        [
+          'Repeat the instruction',
+          'Dictation paused',
+          'Nothing to confirm',
+        ].includes(outcome)
+      )
+        $('help').textContent = outcome
       if (
         [
           'Repeat the command',
@@ -318,10 +519,12 @@ function listen(run, fail) {
         )
         $('result').textContent =
           'Heard “' +
-          format(words) +
+          format(original) +
           '” · Command grammar “' +
           format(hints) +
-          '” · Combined score ' +
+          '” · Second pass “' +
+          format(check) +
+          '” · Score ' +
           score +
           '% · ' +
           (outcome || 'Ignored')
@@ -341,7 +544,9 @@ function listen(run, fail) {
       // Immediate feedback is provisional: only final words can activate
       // the session or change the bulb/notes.
       if (run.session.state === 'STANDBY') {
-        const words = normalize(partial).split(' ').filter(Boolean)
+        const words = normalize(partial)
+          .split(' ')
+          .filter(Boolean)
           .map((word, i) => ({ word, conf: 1, start: i, end: i + 1 }))
         if (wakePrefix(words, run.session.names))
           $('help').textContent = 'Possible wake word heard — confirming…'
@@ -407,20 +612,30 @@ async function start() {
     }
     if (current !== run) return
     const { echoCancellation, noiseSuppression, autoGainControl } = config
-    const audio = { channelCount: 1, echoCancellation, noiseSuppression, autoGainControl }
+    const audio = {
+      channelCount: 1,
+      echoCancellation,
+      noiseSuppression,
+      autoGainControl,
+    }
     let stream
     try {
       stream = await navigator.mediaDevices.getUserMedia({
         audio: { ...audio, ...(device ? { deviceId: { exact: device } } : {}) },
       })
     } catch (error) {
-      if (!device || !['OverconstrainedError', 'NotFoundError'].includes(error.name) || current !== run)
+      if (
+        !device ||
+        !['OverconstrainedError', 'NotFoundError'].includes(error.name) ||
+        current !== run
+      )
         throw error
       stream = await navigator.mediaDevices.getUserMedia({ audio })
       if (current === run) {
         device = ''
         save()
-        $('notice').textContent = 'Saved microphone unavailable. Using system default.'
+        $('notice').textContent =
+          'Saved microphone unavailable. Using system default.'
       }
     }
     if (current !== run) return stream.getTracks().forEach((t) => t.stop())
@@ -489,6 +704,10 @@ $('rename').onclick = () => {
 $('cancel').onclick = () => setup()
 $('reset').onclick = () => {
   stop()
+  cancelTimer()
+  brightness = 100
+  color = 'gold'
+  setLight(false)
   name = alias = device = ''
   profile = []
   controls = null
@@ -497,10 +716,6 @@ $('reset').onclick = () => {
   $('device').value = ''
   save()
   setup()
-}
-$('clear').onclick = () => {
-  $('text').value = ''
-  $('text').focus()
 }
 $('copy').onclick = async () => {
   try {
@@ -639,6 +854,7 @@ window.addEventListener('pagehide', () => {
   if (current) stop()
 })
 document.addEventListener('visibilitychange', () => {
+  if (timerEnd && timerEnd <= Date.now()) setLight(false)
   if (document.hidden && current)
     stop('Listening paused while away. Tap to restart.')
 })

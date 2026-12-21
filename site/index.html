@@ -165,7 +165,7 @@
               />
             </svg>
             <h2>Bulb <output id="power">OFF</output></h2>
-            <p>Say “bulb on” or “bulb off”</p>
+            <p id="lampInfo">Say “turn on the light”</p>
           </article>
         </div>
         <details id="audio">
@@ -216,6 +216,37 @@
             spellcheck="false"
             placeholder="Your words will appear here. You can edit them anytime."
           ></textarea>
+          <div class="noteTools">
+            <button id="undo" disabled>Undo</button
+            ><button id="redo" disabled>Redo</button>
+          </div>
+          <details id="commands">
+            <summary>Voice commands</summary>
+            <p>
+              Say the assistant name first. Pause after each instruction. After
+              10 seconds of silence, say the name again.
+            </p>
+            <p>
+              <b>Light</b> · Turn on the light · Bulb off · Toggle the bulb ·
+              Bulb status · Set brightness to fifty percent · Change bulb color
+              to blue · Turn off after five minutes · Cancel timer
+            </p>
+            <p>
+              <b>Notes</b> · Start dictation · Stop dictation · New line · New
+              paragraph · Comma · Full stop · Question mark · Capital letters ·
+              Small letters · Normal case
+            </p>
+            <p>
+              <b>Edit</b> · Delete last word · Delete last sentence · Replace
+              Monday with Tuesday · Undo · Redo · Select all · Copy text · Read
+              my text · Clear the text box, then confirm clear
+            </p>
+            <p>
+              <b>Literal text</b> · Say “type bulb on” to write those words.
+              “Stop listening” returns to standby. “Disable microphone” releases
+              the mic.
+            </p>
+          </details>
         </article>
         <footer>
           <small id="storage">Notes disappear on refresh.</small

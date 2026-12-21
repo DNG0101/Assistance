@@ -377,3 +377,34 @@ details p {
   justify-content: center;
   flex-wrap: wrap;
 }
+.noteTools {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 6px;
+}
+.noteTools button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+#commands {
+  margin: 12px 0 0;
+  line-height: 1.6;
+}
+#commands p {
+  margin: 10px 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.lit #glow {
+  opacity: var(--level, 1);
+}
+.lit #gold stop:not(:first-child) {
+  stop-color: var(--light, #ffdf75);
+}
+.lit svg {
+  filter: drop-shadow(0 0 calc(24px * var(--level, 1)) var(--light, #ffdf75));
+}
+#lampInfo {
+  overflow-wrap: anywhere;
+}
