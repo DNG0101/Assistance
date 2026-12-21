@@ -469,3 +469,34 @@ test('consensus preserves a name that literally begins with hey', () => {
   const words = timed('hey friday', 0.9)
   assert.equal(consensusWake(words, words, [['hey', 'friday']]), words)
 })
+
+
+import { consensusPower } from '../site/engine.js'
+test('empty ASR recovery accepts aligned explicit named and active bulb commands', () => {
+  const names = [['alexa']]
+  for (const phrase of ['alexa bulb on','alexa bulb off','turn on the light','turn off the light']) {
+    const a = timed(phrase, 0.9)
+    assert.equal(consensusPower(a, timed(phrase,0.85), [], names), a)
+    assert.equal(consensusPower(a, timed(phrase,0.6), [], names), null)
+    const b = timed(phrase,0.5)
+    assert.equal(consensusPower(b,b,b,names),b)
+  }
+  const on = timed('alexa bulb on',0.9)
+  assert.equal(consensusPower(on,timed('alexa bulb off'),[],names),null)
+  assert.equal(consensusPower(on,on,timed('do not'),names),null)
+  assert.equal(consensusPower(on,on,timed('type bulb on'),names),null)
+  assert.equal(consensusPower(on,on,timed('bulb off'),names),null)
+  assert.equal(consensusPower(on,timed('bulb on'),[],names),null)
+  assert.equal(consensusPower(on,on.map(w=>({...w,start:w.start+1,end:w.end+1})),[],names),null)
+})
+test('explicit personal command mode switches both ways without any transcript', () => {
+  const {s,power,notes} = harness()
+  assert.equal(s.personalPower(true,1,2),true)
+  assert.equal(power(),true)
+  assert.equal(s.personalPower(false,1,2),false)
+  assert.equal(power(),true)
+  assert.equal(s.personalPower(false,3,4),true)
+  assert.equal(power(),false)
+  assert.equal(s.personalPower(null,5,6),false)
+  assert.deepEqual(notes,[])
+})

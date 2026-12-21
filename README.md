@@ -185,3 +185,33 @@ No microphone audio is sent to an external service by this change. Actual
 wake accuracy and false activation rates require real microphone recordings
 across voices, environments and devices; synthetic regression tests are not
 an accuracy guarantee.
+
+
+### Personal bulb mode (direct acoustic command control)
+
+If a custom name or pronunciation is difficult for the English speech model:
+start the microphone, expand Microphone & audio test, choose Teach bulb on and
+off, record three isolated examples of each command, and save. Enable Personal
+bulb mode beside the bulb. Say the exact trained phrases separately, pausing
+between them. No wake name or recognized text is required in this opt-in mode;
+dictation and all other spoken commands are intentionally paused. Disable it
+to return to ordinary wake-based operation. Only local acoustic fingerprints
+are stored. Unknown or ambiguous sounds are ignored; the classifier is not a
+speaker authentication system. A TV or another voice with similar acoustics may
+activate the on-screen bulb. This is not a physical smart-home controller.
+
+The ordinary mode also recovers complete, time-aligned power commands when
+the general decoder returns no text, including named commands and pitch
+adjustment disabled. Two agreeing passes must each meet 0.8 confidence unless
+the narrow pass corroborates the same direction at the ordinary 0.5 threshold.
+Negation, literal speech and opposite directions are rejected. No dictation is
+invented from an empty final. The browser test now enrolls both commands and
+checks direct ON/OFF transitions from PCM audio.
+
+Design references: JSVoice command-mode separation; TensorFlow.js Speech
+Commands personalized limited-vocabulary classification with unknown rejection;
+Sherpa-ONNX separate keyword detection and decoder thresholds; Whisper Web
+local asynchronous processing; whisper.cpp VAD/utterance-oriented command
+recognition. These patterns are adapted to the existing Vosk and acoustic
+template implementation, not imported neural models. Actual accuracy depends
+on microphone quality, environment and representative enrollment samples.

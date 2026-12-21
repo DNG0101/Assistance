@@ -143,6 +143,21 @@ export class Session {
     this.set('WAKE_WORD_DETECTED')
     this.set('ACTIVE_LISTENING')
   }
+  // Dedicated, explicitly selected trained-command mode. The acoustic
+  // classifier supplies a boolean, never a guessed transcript.
+  personalPower(power, start, end) {
+    if (typeof power !== 'boolean' || !Number.isFinite(start) ||
+        !Number.isFinite(end) || end <= start || start <= this.lastEnd)
+      return false
+    this.lastEnd = end
+    this.nameEnd = undefined
+    this.confirmUntil = -Infinity
+    this.deadline = end + config.silenceSeconds
+    this.set('COMMAND_PROCESSING')
+    this.set('COMMAND_EXECUTED', power)
+    this.set('SILENCE_MONITORING')
+    return true
+  }
   final(words, options = {}) {
     if (!words?.length) return
     // A delayed decoder must not merge speech across a real ten-second pause.

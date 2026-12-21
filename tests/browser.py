@@ -130,6 +130,13 @@ with sync_playwright() as p:
     capture("Bulb-off", 3)
     page.locator("#storeVoice").click(timeout=8000)
     assert page.is_visible("#forgetBulb")
+    page.locator("#personalMode").check()
+    page.evaluate("play('../.cache/Bulb-off.wav')")
+    expect(page.locator("#power")).to_have_text("OFF", timeout=8000)
+    page.wait_for_timeout(700)
+    page.evaluate("play('../.cache/Bulb-on.wav')")
+    expect(page.locator("#power")).to_have_text("ON", timeout=8000)
+    page.locator("#personalMode").uncheck()
     page.click("#forgetVoice")
     page.click("#forgetBulb")
     assert page.evaluate(

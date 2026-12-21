@@ -10,7 +10,8 @@ let controls = null,
   profile = [],
   device = '',
   accent = 'english',
-  pitch = true
+  pitch = true,
+  personalMode = false
 let name = '',
   alias = '',
   current = null
@@ -24,6 +25,7 @@ try {
   if (validProfile(saved?.profile)) profile = saved.profile
   if (validProfile(saved?.controls?.on) && validProfile(saved?.controls?.off))
     controls = saved.controls
+  personalMode = !!controls && saved?.personalMode === true
 } catch {}
 function save() {
   try {
@@ -38,6 +40,7 @@ function save() {
           device,
           pitch,
           controls,
+          personalMode,
         }),
       )
     else localStorage.removeItem(key)
@@ -61,14 +64,18 @@ function show(state, detail = '') {
   document.body.dataset.state = state
   $('status').textContent =
     state === 'STANDBY'
-      ? $('patternOnly').checked
+      ? personalMode
+        ? 'Listening for your bulb commands'
+        : $('patternOnly').checked
         ? 'Say “' + name + '” alone'
         : 'Waiting for “' + name + '”'
       : labels[state] || 'Listening'
   $('help').textContent =
     detail ||
     {
-      STANDBY: $('patternOnly').checked
+      STANDBY: personalMode
+        ? 'Say “bulb on” or “bulb off” alone, then pause.'
+        : $('patternOnly').checked
         ? 'Pause until Listening appears.'
         : $('literalOnly').checked
           ? 'Text only · Say the name, then your words.'
@@ -87,6 +94,8 @@ function setup(edit = false) {
   $('accent').value = accent
   $('pitch').checked = pitch
   $('forgetBulb').hidden = !controls
+  $('personalMode').disabled = !controls
+  $('personalMode').checked = personalMode && !!controls
   $('forgetVoice').hidden = !profile.length
   $('patternOnly').disabled = !profile.length
   if (!profile.length) $('patternOnly').checked = false
@@ -348,6 +357,22 @@ function listen(run, fail) {
       $('storeVoice').hidden = run.patterns.length !== limit
       return
     }
+    // Personal bulb mode is opt-in, command-only, and independent of ASR.
+    // Reject uncertain matches rather than guessing the opposite polarity.
+    if (!run.training && personalMode && run.controls) {
+      if ($('literalOnly').checked || run.reading) return
+      const power = classify(run.controls, sample)
+      if (power === null) {
+        $('help').textContent = 'Unrecognized sound. Say only “bulb on” or “bulb off”, then pause.'
+        if ($('audio').open) $('result').textContent = 'Personal command: no confident match.'
+        return
+      }
+      if (run.session.personalPower(power, start, end)) {
+        $('help').textContent = power ? 'Bulb on · your trained voice' : 'Bulb off · your trained voice'
+        if ($('audio').open) $('result').textContent = 'Personal acoustic command: ' + (power ? 'ON' : 'OFF')
+      }
+      return
+    }
     if (!run.training && run.controls) {
       run.phrases.push({ sample, start, end })
       run.phrases = run.phrases.filter((p) => end - p.end < 12).slice(-6)
@@ -429,6 +454,7 @@ function listen(run, fail) {
       if (run.learning) return
       if (run.training)
         return original.length ? training(run, words) : undefined
+      if (personalMode || (!original.length && $('literalOnly').checked)) return
       if (
         run.acousticEnd &&
         words[0].start < run.acousticEnd &&
@@ -567,6 +593,7 @@ function listen(run, fail) {
       if (
         current !== run ||
         run.training ||
+        personalMode ||
         !partial ||
         partial === run.partial
       )
@@ -758,6 +785,7 @@ $('reset').onclick = () => {
   name = alias = device = ''
   profile = []
   controls = null
+  personalMode = false
   accent = 'english'
   pitch = true
   $('literalOnly').checked = false
@@ -776,11 +804,23 @@ $('copy').onclick = async () => {
   }
   setTimeout(() => ($('copy').textContent = 'Copy'), 1400)
 }
-for (const id of ['literalOnly', 'patternOnly'])
+for (const id of ['literalOnly', 'patternOnly', 'personalMode'])
   $(id).onchange = () => {
     clearSnapshot = null
+    if (id === 'personalMode') {
+      personalMode = !!controls && $('personalMode').checked
+      if (personalMode) $('literalOnly').checked = false
+      save()
+    } else if ($('literalOnly').checked && personalMode) {
+      personalMode = false
+      $('personalMode').checked = false
+      save()
+    }
     if (!current?.session) return
     current.cutoff = current.now
+    current.pending = 0
+    current.partial = ''
+    current.phrases = []
     current.session = session(current)
     current.resetDetector()
   }
@@ -845,7 +885,9 @@ $('storeVoice').onclick = () => {
     }
     save()
     $('forgetBulb').hidden = false
+    $('personalMode').disabled = false
     $('finish').click()
+    $('help').textContent = 'Bulb voice saved. Enable Personal bulb mode to use the trained commands without the wake name.'
     return
   }
   if (
@@ -862,6 +904,14 @@ $('storeVoice').onclick = () => {
 }
 $('forgetBulb').onclick = () => {
   controls = null
+  personalMode = false
+  $('personalMode').checked = false
+  $('personalMode').disabled = true
+  if (current?.session) {
+    current.cutoff = current.now
+    current.resetDetector()
+    current.session = session(current)
+  }
   if (current) {
     current.controls = null
     current.phrases = []

@@ -216,8 +216,8 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
   // Join by captured speech times, not callback order. Neither recognizer
   // is guaranteed to finalize first or to use identical phrase boundaries.
   function drain() {
-    // On an empty final, require three time-aligned complete commands.
-    // Never synthesize edits or dictation from constrained votes.
+    // On an empty final, accept only aligned complete power commands
+    // supported by multiple passes. Never synthesize edits or dictation.
     if (
       !pending.length &&
       emptyUntil >= 0 &&
@@ -229,11 +229,9 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
         seq.filter((w) => w.end > end - 2.6 && w.start <= end)
       const primaryHints = windowFor(hints)
       const verifierHints = windowFor(checks)
-      const agreed = shortConsensus(
-        primaryHints,
-        verifierHints,
-        windowFor(shortWords),
-      )
+      const narrowHints = windowFor(shortWords)
+      const agreed = consensusPower(primaryHints, verifierHints, narrowHints, wakeNames) ??
+        shortConsensus(primaryHints, verifierHints, narrowHints)
       // If the general decoder produced no words, an exact isolated wake
       // may still be recovered from two time-aligned grammar passes.
       // This opens listening only; it cannot execute an appliance command.
@@ -253,8 +251,9 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
       }
       if (
         agreed &&
-        run.pitch &&
-        run.session?.remaining(clock(agreed[0].start))
+        run.session &&
+        (wakePrefix(agreed, wakeNames, true) ||
+          run.session.remaining(clock(agreed[0].start)))
       ) {
         const words = timed(agreed)
         onFinal(words, words, words, [], true)
@@ -962,6 +961,43 @@ export function recoverShort(words, hints, check, narrow, names) {
       return words
   }
   return [...words.slice(0, n), ...tail]
+}
+
+// Explicit power intent, not arbitrary fuzzy text. Require two complete,
+// agreeing passes and veto conflicting polarity, negation or literal text.
+// When the narrow pass cannot corroborate, require stronger word confidence.
+export function consensusPower(first, second, third, names) {
+  const parse = (seq) => {
+    if (!seq?.length || seq.some((w, i) =>
+      !Number.isFinite(w.conf) || w.conf < config.commandConfidence ||
+      !Number.isFinite(w.start) || !Number.isFinite(w.end) ||
+      w.end <= w.start || (i && (w.start < seq[i-1].start ||
+        w.start - seq[i-1].end > 0.5)))) return null
+    const count = wakePrefix(seq, names, true)
+    const power = intent(phrase(seq.slice(count)))
+    if (power === null) return null
+    return { power, count, words: seq, body: seq.slice(count) }
+  }
+  const a = parse(first), b = parse(second)
+  if (!a || !b || a.power !== b.power || !!a.count !== !!b.count)
+    return null
+  if (a.count && phrase(first.slice(0,a.count)) !== phrase(second.slice(0,b.count)))
+    return null
+  if (Math.abs(first[0].start - second[0].start) > 0.25 ||
+      Math.abs(first.at(-1).end - second.at(-1).end) > 0.25 ||
+      first.at(-1).end - first[0].start > 4 ||
+      second.at(-1).end - second[0].start > 4) return null
+  const c = parse(third)
+  if (blocked(first, second) || blocked(first, third || []) ||
+      /\b(type|write|dictate|delete|clear|replace)\b/.test(phrase(third || [])) ||
+      (c && c.power !== a.power)) return null
+  const direction = a.power ? 'on' : 'off'
+  const aligned = c && c.power === a.power &&
+    Math.abs(c.words.at(-1).end - first.at(-1).end) <= 0.25 &&
+    Math.abs(c.body.find(w=>w.word===direction).start -
+      a.body.find(w=>w.word===direction).start) <= 0.25
+  if (!aligned && [...first,...second].some(w=>w.conf < 0.8)) return null
+  return first
 }
 
 export function shortConsensus(first, second, third) {
