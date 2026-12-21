@@ -664,3 +664,34 @@ for (const conf of [0.499, 0.5, 0.501, 0.51, 0.75, 1]) {
     assert.equal(d.notes.value, conf >= 0.5 ? note : '')
   })
 }
+
+test('a 120ms boundary shift on a weak initial sound retains three aligned wake votes', () => {
+  const seq = (text, times, scores) =>
+    text
+      .split(' ')
+      .map((word, i) => ({
+        word,
+        start: times[i],
+        end: times[i + 1],
+        conf: scores[i],
+      }))
+  const raw = seq(
+    'broad male body',
+    [0.24, 0.57, 1.02, 1.5],
+    [0.429, 0.804, 0.804],
+  )
+  const hints = seq('raju bulb', [0.258, 0.7, 1.24], [1, 1])
+  const check = seq('raju bulb you', [0.24, 0.69, 1.08, 1.5], [1, 1, 0.4])
+  const narrow = seq(
+    'raju bulb on',
+    [0.256, 0.704, 1.088, 1.504],
+    [1, 0.828, 0.828],
+  )
+  const verify = () => verifyNamedPhrase(raw, hints, check, narrow, [['raju']])
+  assert.equal(verify(), narrow)
+  raw[0].conf = 0.95
+  assert.equal(verify(), null)
+  raw[0].conf = 0.429
+  narrow[2].conf = 0.499
+  assert.equal(verify(), null)
+})

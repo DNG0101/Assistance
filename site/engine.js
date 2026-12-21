@@ -965,8 +965,10 @@ export function verifyNamedPhrase(words, hints, check, narrow, names) {
     )
   )
     return null
-  const n = words.findIndex((w) => Math.abs(w.end - check[0].end) < 0.11)
-  if (n < 0 || n > 1 || words.length <= n + 1) return null
+  // Pick the closest boundary so a short second syllable stays in the name.
+  const delta = (w) => Math.abs(w.end - check[0].end)
+  const n = words.length > 1 && delta(words[1]) < delta(words[0]) ? 1 : 0
+  if (delta(words[n]) >= 0.16 || words.length <= n + 1) return null
   const raw = phrase(words),
     body = words.slice(n + 1)
   const content = phrase(body)
@@ -1020,6 +1022,11 @@ export function verifyNamedPhrase(words, hints, check, narrow, names) {
     // acoustically plausible wake. Never promote a weak direction.
     const plausible =
       words[0].word[0] === name[0] ||
+      (n === 0 &&
+        words[0].conf < config.wakeConfidence &&
+        words[0].word.includes(name[0]) &&
+        nouns.length === 3 &&
+        passes.every((seq) => seq[0].conf >= 0.9)) ||
       (n === 1 &&
         words[0].word.includes(name[0]) &&
         words[1].end - words[0].start < 0.85)
