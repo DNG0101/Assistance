@@ -500,3 +500,24 @@ test('explicit personal command mode switches both ways without any transcript',
   assert.equal(s.personalPower(null,5,6),false)
   assert.deepEqual(notes,[])
 })
+
+
+import { pcm16k } from '../site/engine.js'
+import { commandScores } from '../site/acoustic.js'
+test('audio packets normalize to the same 16 kHz frame size', () => {
+  for (const n of [0,800,1600,4410,4800]) {
+    const packet = new Float32Array(n).fill(0.25)
+    const data = pcm16k(packet)
+    assert.equal(data.length,1600)
+    assert.ok(data.every(v=>v===(n?0.25:0)))
+  }
+})
+test('command diagnostics reject ambiguous and out-of-range inputs', () => {
+  const a=Array.from({length:20},()=>Array(16).fill(20))
+  const b=Array.from({length:20},()=>Array(16).fill(-20))
+  const controls={on:[a,a,a],off:[b,b,b]}
+  assert.equal(commandScores(controls,a).power,true)
+  assert.equal(commandScores(controls,b).power,false)
+  assert.equal(commandScores(controls,[]).power,null)
+  assert.equal(commandScores({on:[a,a,a],off:[a,a,a]},a).power,null)
+})

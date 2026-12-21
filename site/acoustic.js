@@ -129,14 +129,18 @@ export function validProfile(value) {
   )
 }
 // Both contrast classes must be enrolled. Ambiguous matches abstain.
-export function classify(controls, sample) {
-  if (!controls || sample.length < 10) return null
+export function commandScores(controls, sample) {
+  if (!controls || !Array.isArray(sample) || sample.length < 10 || sample.length > 125)
+    return {on:Infinity,off:Infinity,power:null}
   const cost = (refs) =>
     refs.map((ref) => distance(ref, sample)).sort((a, b) => a - b)[1]
-  const on = cost(controls.on),
-    off = cost(controls.off)
-  if (Math.min(on, off) > 0.34 || Math.abs(on - off) < 0.055) return null
-  return on < off
+  const on = cost(controls.on), off = cost(controls.off)
+  const power = Math.min(on,off) <= 0.34 && Math.abs(on-off) >= 0.055
+    ? on < off : null
+  return {on,off,power}
+}
+export function classify(controls,sample) {
+  return commandScores(controls,sample).power
 }
 
 // Analyze unamplified 100 ms packets. A rolling lower percentile tracks

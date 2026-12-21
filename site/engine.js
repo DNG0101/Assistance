@@ -85,8 +85,8 @@ export async function load(run, fail) {
   }
 }
 
-export function connect(run, onFrame, onFinal, onPartial, fail) {
-  const { ctx, stream, model } = run
+function captureInput(run) {
+  const { ctx, stream } = run
   const source = ctx.createMediaStreamSource(stream)
   const high = ctx.createBiquadFilter()
   high.type = 'highpass'
@@ -99,6 +99,46 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
     channelCountMode: 'explicit',
   }))
   source.connect(high).connect(low).connect(capture).connect(ctx.destination)
+  return capture
+}
+
+export function pcm16k(data) {
+  if (data.length === 1600) return data
+  if (!data.length) return new Float32Array(1600)
+  return Float32Array.from({ length: 1600 }, (_, i) => {
+    const x = (i * data.length) / 1600
+    const k = Math.floor(x)
+    return data[k] + (data[Math.min(k+1,data.length-1)]-data[k])*(x-k)
+  })
+}
+
+// Purely acoustic command mode: no model, grammar, worker or network API.
+function connectAcoustic(run, onFrame, fail) {
+  const capture = captureInput(run)
+  const level = new SpeechLevel()
+  const detector = new PhraseDetector()
+  run.resetDetector = () => detector.reset()
+  let frames = 0
+  capture.port.onmessage = ({data}) => {
+    if (run.abort.signal.aborted) return
+    const packet = pcm16k(data)
+    const info = level.process(packet)
+    const now = ++frames / 10
+    onFrame(now, Math.min(1, Math.sqrt(info.rms)*2.8), {...info, lag:0})
+    if (run.muted || run.reading) {
+      detector.reset()
+      return
+    }
+    const phrase = detector.add(packet,now,info.above,info.speech)
+    if (phrase && phrase.start >= run.cutoff) run.onPhrase(phrase)
+  }
+  capture.onprocessorerror = fail
+}
+
+export function connect(run, onFrame, onFinal, onPartial, fail) {
+  if (!run.model) return connectAcoustic(run,onFrame,fail)
+  const { model } = run
+  const capture = captureInput(run)
   const rate = 16000
   const full = new model.KaldiRecognizer(rate)
   const commands = new model.KaldiRecognizer(
@@ -394,17 +434,7 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
     frames++
     // Worklet packets are 100 ms at the actual hardware/context rate.
     // All recognition, voicing and enrollment use a consistent 16 kHz.
-    if (data.length !== 1600) {
-      const input = data
-      data = Float32Array.from({ length: 1600 }, (_, i) => {
-        const x = (i * input.length) / 1600
-        const k = Math.floor(x)
-        return (
-          input[k] +
-          (input[Math.min(k + 1, input.length - 1)] - input[k]) * (x - k)
-        )
-      })
-    }
+    data = pcm16k(data)
     const { rms, floor, speech, above, gain, clipping } = level.process(data)
     if (!run.reading && (run.learning || run.profile?.length || run.controls)) {
       const phrase = detector.add(data, frames / 10, above, speech)

@@ -215,3 +215,17 @@ local asynchronous processing; whisper.cpp VAD/utterance-oriented command
 recognition. These patterns are adapted to the existing Vosk and acoustic
 template implementation, not imported neural models. Actual accuracy depends
 on microphone quality, environment and representative enrollment samples.
+
+
+### Lightweight model-free recovery
+
+Quick voice setup beside the on-screen bulb can enroll commands directly
+using the microphone and local acoustic features, without downloading or
+initializing Vosk. Saving from this setup enables personal bulb mode. On
+subsequent starts with personal mode enabled, the browser uses this smaller
+audio-only pipeline. Disable personal mode to restart normal recognition.
+The Test ON and Test OFF buttons isolate rendering/state problems from speech
+recognition failures. The audio panel reports both acoustic distances when
+a personal command is rejected; lower distance means a closer template,
+not a calibrated probability. The normal model remains available and its
+existing wake, dictation, safety and command checks remain in place.
