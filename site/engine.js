@@ -391,22 +391,31 @@ export function reconcile(words, hints, name = '', alias = '') {
 }
 
 // Restore an omitted name only when the constrained decoder heard a
-// distinct, preceding wake phrase and both paths agree on the entire body.
+// distinct wake phrase and both paths agree on every surviving word.
 export function recoverWake(words, hints, names) {
   if (!words.length || !hints.length || wakePrefix(words, names)) return words
   const n = wakePrefix(hints, names)
-  if (!n || hints.length !== n + words.length || words.length < 2) return words
+  if (!n || words.length < 2) return words
+  // Quiet speech may lose both the name and an unstressed leading verb.
+  // Require an explicit direction AND device from the general decoder.
+  const missingVerb = hints.length === n + words.length + 1 &&
+    /^(turn|switch)$/.test(hints[n].word) && hints[n].conf >= 0.95 &&
+    /^(on|off) (the )?(bulb|lights?)$/.test(phrase(words)) &&
+    hints[n].start - hints[n-1].end <= 0.25 &&
+    hints[n].end - hints[n].start <= 0.55
+  const offset = n + Number(missingVerb)
+  if (hints.length !== offset + words.length) return words
   const prefix = hints.slice(0,n)
-  const gap = words[0].start - prefix.at(-1).end
+  const gap = words[0].start - hints[offset-1].end
   if (gap < -0.09 || gap > 0.35 || prefix.some(w => w.conf < 0.9)) return words
   const wake = phrase(prefix)
   if (!names.some(parts => [parts.join(' '), 'hey ' + parts.join(' ')].includes(wake)))
     return words
-  if (intent(phrase(words)) === null && phrase(words) !== 'how are you') return words
+  if (intent(phrase(hints.slice(n))) === null && phrase(words) !== 'how are you') return words
   const same = words.every((w,i) => {
-    const peer = hints[i+n]
+    const peer = hints[i+offset]
     return w.word === peer.word && peer.conf >= 0.85 &&
       Math.abs(peer.start - w.start) <= 0.15 && Math.abs(peer.end - w.end) <= 0.15
   })
-  return same ? [...prefix, ...words] : words
+  return same ? [...hints.slice(0, offset), ...words] : words
 }

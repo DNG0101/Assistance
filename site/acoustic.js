@@ -143,7 +143,7 @@ export function classify(controls, sample) {
 // steady room noise without learning every spoken syllable as background.
 export class SpeechLevel {
   constructor() {
-    this.history = []
+    this.history = Array(4).fill(0.000025)
     this.gain = 1
     this.hold = 0
   }

@@ -418,3 +418,20 @@ test('aligned command grammar repairs a split name and a confused verb, preservi
   const negative = timed('alexa never off the light')
   assert.deepEqual(reconcile(negative, hints, 'Alexa'), negative)
 })
+
+test('quiet opening verb is restored only with a corroborated direction and appliance', () => {
+  const hints = timed('alexa turn on the light'), tail = hints.slice(2)
+  const names = [['alexa']]
+  assert.deepEqual(recoverWake(tail, hints, names), hints)
+  assert.equal(recoverWake(tail, timed('alexa turn off the light'), names), tail)
+  assert.equal(recoverWake(tail, timed('alexa never on the light'), names), tail)
+  assert.equal(recoverWake(tail, hints.slice(1), names), tail)
+})
+
+test('quiet speech at startup is not treated as room noise', () => {
+  const level = new SpeechLevel()
+  for (let n=0; n<12; n++) {
+    const wave = Float32Array.from({length:1600}, (_,i) => 0.0002 * Math.sin(i * 0.07))
+    assert.equal(level.process(wave).above, true)
+  }
+})
