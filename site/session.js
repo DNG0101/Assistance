@@ -270,10 +270,11 @@ export class Session {
       return 'Low dictation confidence'
     this.deadline = end + config.silenceSeconds
     if (power === null) {
+      const content=options.dictation || text
       const note =
         options.includeName && named && !literal
-          ? this.names[0].join(' ') + ' ' + text
-          : literal || sentence(text)
+          ? this.names[0].join(' ') + ' ' + content
+          : literal || sentence(content)
       this.set('TRANSCRIBING', note)
     } else {
       this.set('COMMAND_PROCESSING')

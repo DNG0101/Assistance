@@ -1,3 +1,4 @@
+import {openWhisper,orderedFinals,review,personalCommand} from './hybrid.js'
 import { Notes, colors } from './actions.js'
 import { distance, matches, classify, validProfile, commandScores } from './acoustic.js'
 import { config } from './config.js'
@@ -10,13 +11,13 @@ import { nextEngine, resolveEngine } from './recovery.js'
 
 const $ = (id) => document.getElementById(id)
 const key = 'assistance:' + location.pathname.replace(/index\.html$/, '')
-let controls = null,
+let enhanced=false, named=null, controls = null,
   profile = [],
   device = '',
   accent = 'english',
   pitch = true,
   personalMode = false,
-  speechMode = 'browser',
+  speechMode = 'offline',
   speechLang = 'en-IN'
 let name = '',
   alias = '',
@@ -27,6 +28,8 @@ try {
   alias = normalize(saved?.alias || '')
   device = typeof saved?.device === 'string' ? saved.device : ''
   accent = saved?.accent === 'india' ? 'india' : 'english'
+  enhanced=saved?.enhanced===true
+  if(validProfile(saved?.named?.on)&&validProfile(saved?.named?.off)&&validProfile(saved?.named?.other))named=saved.named
   pitch = saved?.pitch !== false
   if (validProfile(saved?.profile)) profile = saved.profile
   if (validProfile(saved?.controls?.on) && validProfile(saved?.controls?.off))
@@ -43,7 +46,7 @@ function save() {
         JSON.stringify({
           name,
           alias,
-          profile,
+          profile, enhanced,named,
           accent,
           device,
           pitch,
@@ -101,9 +104,13 @@ function setup(edit = false) {
   $('desk').hidden = !$('setup').hidden
   $('cancel').hidden = !name
   $('name').value = name
+  $('enhanced').checked=enhanced
+  $('forgetNamed').hidden=!named
   $('accent').value = accent
   $('pitch').checked = pitch
   $('setupEngine').value = speechMode
+  $('setupEngine').onchange=()=>{$('reviewChoice').hidden=$('setupEngine').value!=='offline'}
+  $('setupEngine').onchange()
   $('speechEngine').value = speechMode
   $('speechLang').value = speechLang
   $('forgetBulb').hidden = !controls
@@ -133,7 +140,8 @@ function stop(message = '') {
     run.release?.()
   }
   $('test').hidden = $('training').hidden = $('teach').hidden = true
-  $('teachBulb').hidden = true
+  $('teachNamed').hidden = $('teachBulb').hidden = true
+  $('engineStatus').textContent=''
   $('monitor').textContent = 'Microphone stopped.'
   $('result').textContent = ''
   $('heard').textContent = ''
@@ -332,13 +340,31 @@ function training(run, words) {
 function listen(run, fail) {
   run.now = run.commandUntil = run.pending = 0
   run.session = session(run)
+  $('teachNamed').hidden=!!run.localOnly
+  $('teachBulb').hidden=false
   $('test').hidden = $('teach').hidden = !!run.localOnly
-  $('teachBulb').hidden = false
   run.onPhrase = ({ sample, start, end }) => {
     if (current !== run || run.muted || start < run.cutoff) return
     if (run.learning) {
       if (sample.length < 10 || sample.length > 125) {
         $('heard').textContent = 'Sample too short or too long. Say the complete phrase, then pause.'
+        return
+      }
+      if(run.namedTraining){
+        const i=run.patterns.length
+        if(i>=9)return
+        const group=Math.floor(i/3)*3
+        if(run.patterns.slice(group).some(ref=>distance(ref,sample)>.43)){
+          $('heard').textContent='Repeat the same phrase at a steady pace. '+namedPrompt(i)
+          return
+        }
+        if(run.patterns.slice(0,group).some(ref=>distance(ref,sample)<.035)){
+          $('heard').textContent='Too similar to the previous phrase. '+namedPrompt(i)
+          return
+        }
+        run.patterns.push(sample)
+        $('storeVoice').hidden=i!==8
+        $('heard').textContent=(i+1)+' of 9 captured. '+(i===8?'Save to use these patterns on this device.':namedPrompt(i+1))
         return
       }
       const limit = run.bulbTraining ? 6 : 3
@@ -395,7 +421,7 @@ function listen(run, fail) {
       }
       return
     }
-    if (!run.training && run.controls) {
+    if (!run.training && (run.controls||run.named)) {
       run.phrases.push({ sample, start, end })
       run.phrases = run.phrases.filter((p) => end - p.end < 12).slice(-6)
     }
@@ -463,7 +489,7 @@ function listen(run, fail) {
       )
         show('ACTIVE_LISTENING')
     },
-    (words, hints, check, original, recovered) => {
+    orderedFinals(run,(words, hints, check, original, recovered, whisper) => {
       if (
         current !== run ||
         run.muted ||
@@ -483,7 +509,20 @@ function listen(run, fail) {
         words.at(-1).end <= run.acousticEnd + 0.2
       )
         return
-      let joined = reconcile(words, hints, name, alias)
+      const match = review(words,run.session.names,hints,check,whisper)
+      let joined = match.words || reconcile(words,hints,name,alias)
+      if(run.named && !$('literalOnly').checked && !$('patternOnly').checked){
+        const pattern=run.phrases.find(p=>Math.abs(p.start-words[0].start)<.27&&Math.abs(p.end-words.at(-1).end)<.32)
+        if(pattern && pattern.start>run.session.lastEnd){
+          const power=personalCommand(run.named,pattern.sample,[original,hints,check,joined],whisper?.text)
+          if(power!==null){
+            run.session.personalPower(power,pattern.start,Math.max(pattern.end,words.at(-1).end))
+            run.phrases=[]
+            if($('audio').open)$('result').textContent='Full command matched · Bulb '+(power?'on':'off')
+            return
+          }
+        }
+      }
       // A repaired two-word command without any original control words
       // needs a second agreeing pass or a saved personal pattern.
       if (
@@ -546,6 +585,7 @@ function listen(run, fail) {
       }
       const outcome = run.session.final(joined, {
         verifiedOnly: true,
+        dictation: match.dictation,
         includeName: $('includeName').checked,
         blocked: conflict,
         patternOnly: $('patternOnly').checked,
@@ -619,9 +659,12 @@ function listen(run, fail) {
             .filter((w) => /^(bulb|lights?|on|off)$/.test(w.word))
             .map((w) => w.word + ' ' + Math.floor(w.conf * 100) + '% · ')
             .join('') +
+          (whisper?'Whisper “'+whisper.text+'” · Token score '+Math.floor(whisper.confidence*100)+'% · ':'')+
           (outcome || 'Ignored')
       }
-    },
+    },working=>{
+      if(current===run && run.reviewAudio)$('engineStatus').textContent=working?'Whisper is checking speech…':'Whisper ready · Local dictation and voice controls'
+    }),
     (partial, t) => {
       if (
         current !== run ||
@@ -757,10 +800,10 @@ async function start(quick = false, fallback = false) {
     profile,
     accent,
     controls,
-    phrases: [],
     localOnly,
     whisper,
     directPower: !!fallback,
+    phrases: [],named,
   })
   const fail = (message) => {
     if (current === run)
@@ -895,7 +938,10 @@ async function start(quick = false, fallback = false) {
     } else if (localOnly) {
       await run.ctx.audioWorklet.addModule('capture.js')
     } else {
-      await load(run, fail)
+    const useReview=enhanced && !fallback
+    const notice=message=>{if(current===run)$('engineStatus').textContent=message}
+    notice(useReview?'Loading Whisper and voice controls…':'Standard · Local voice controls and dictation')
+    await Promise.all([load(run, fail),useReview?openWhisper(run,notice):null])
     }
     if (current !== run) return
     clearTimeout(run.timer)
@@ -933,7 +979,9 @@ $('setup').onsubmit = (e) => {
     $('invalid').textContent = 'Use 2–32 English letters and up to three words.'
     return
   }
+  enhanced=$('enhanced').checked
   if (name !== value) {
+    named=null
     alias = ''
     profile = []
   }
@@ -968,13 +1016,15 @@ $('reset').onclick = () => {
   brightness = 100
   color = 'gold'
   setLight(false)
+  enhanced=false
+  named=null
   name = alias = device = ''
   profile = []
   controls = null
   personalMode = false
   accent = 'english'
   pitch = true
-  speechMode = 'browser'
+  speechMode = 'offline'
   speechLang = 'en-IN'
   $('literalOnly').checked = false
   $('device').value = ''
@@ -1022,12 +1072,25 @@ for (const id of ['literalOnly', 'patternOnly', 'personalMode'])
     current.session = session(current)
     current.resetDetector?.()
   }
+function namedPrompt(i){
+  const phrase=i<3?'bulb on':i<6?'bulb off':'what are you doing'
+  return 'Say “'+name+' '+phrase+'” and pause for one second.'
+}
+$('teachNamed').onclick=()=>beginTraining(true,false,true)
+$('forgetNamed').onclick=()=>{
+  named=null
+  if(current){current.named=null; current.phrases=[]}
+  $('forgetNamed').hidden=true
+  save()
+}
 $('teach').onclick = () => beginTraining(true)
 $('test').onclick = () => beginTraining(false)
 $('teachBulb').onclick = () => beginTraining(true, true)
-function beginTraining(learning, bulbTraining = false) {
+function beginTraining(learning, bulbTraining = false, namedTraining=false) {
+  current.namedTraining=namedTraining
+  current.window?.clear()
   current.bulbTraining = bulbTraining
-  $('teachBulb').hidden = true
+  $('teachNamed').hidden = $('teachBulb').hidden = true
   current.phrases = []
   current.learning = learning
   current.patterns = []
@@ -1040,6 +1103,12 @@ function beginTraining(learning, bulbTraining = false) {
   $('test').hidden = $('accept').hidden = true
   $('training').hidden = false
   show('ACTIVE_LISTENING', 'Say only “' + name + '”, then pause.')
+  if(namedTraining){
+    show('ACTIVE_LISTENING','Teach full commands')
+    $('heard').textContent='Three examples each of on, off and a normal question. '+namedPrompt(0)
+    $('training').scrollIntoView({block:'nearest'})
+    return
+  }
   if (bulbTraining) {
     show('ACTIVE_LISTENING', 'Teach both commands')
     $('heard').textContent =
@@ -1052,7 +1121,8 @@ function beginTraining(learning, bulbTraining = false) {
     : 'Commands and dictation are paused.'
 }
 $('finish').onclick = () => {
-  $('teachBulb').hidden = false
+  $('teachNamed').hidden=!!current.localOnly
+  $('teachBulb').hidden=false
   current.training = current.learning = false
   current.patterns = []
   $('teach').hidden = !!current.localOnly
@@ -1075,6 +1145,14 @@ $('accept').onclick = () => {
   start()
 }
 $('storeVoice').onclick = () => {
+  if(current?.namedTraining){
+    if(!current.learning||current.patterns.length!==9)return
+    named=current.named={on:current.patterns.slice(0,3),off:current.patterns.slice(3,6),other:current.patterns.slice(6)}
+    save()
+    $('forgetNamed').hidden=false
+    $('finish').click()
+    return
+  }
   if (
     current?.learning &&
     current.bulbTraining &&

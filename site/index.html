@@ -51,13 +51,15 @@
         />
         <label for="setupEngine">Speech engine (no training required)</label>
         <select id="setupEngine">
-          <option value="browser">Browser Web Speech API (recommended)</option>
+          <option value="browser">Browser Web Speech API</option>
           <option value="device">Browser on-device speech (if available)</option>
           <option value="auto">Automatic private (Whisper → Vosk)</option>
           <option value="whisper">Local Whisper AI (no training)</option>
-          <option value="offline">Offline Vosk (local model)</option>
+          <option value="offline">Offline Vosk (recommended for wake names)</option>
         </select>
         <p>Browser speech may send audio to the browser provider. Choose an on-device or offline engine to keep recognition local.</p>
+        <div id="reviewChoice"><label class="option" for="enhanced"><input id="enhanced" type="checkbox" /> Add Whisper for local dictation</label>
+        <small>Optional English model download. Adds a second check for unclear speech. Best on a computer.</small></div>
         <p id="invalid" role="alert"></p>
         <button class="primary">
           Save and Continue <span aria-hidden="true">→</span>
@@ -109,6 +111,7 @@
             </select>
             <p>Browser speech and local Whisper AI accept direct bulb commands without a wake name or training. Whisper downloads the pretrained English or multilingual model for your selected language from this GitHub Pages site; audio stays on your device. Vosk fallback supports English only. Browser-service failures try Whisper first, then Vosk. Automatic private never uses an online speech service.</p>
             <p id="help"></p>
+            <small id="engineStatus" role="status"></small>
             <meter
               id="level"
               aria-label="Microphone level"
@@ -119,6 +122,7 @@
             <output id="count"></output>
             <div class="actions">
               <button id="test" hidden>Test my wake word</button>
+              <button id="teachNamed" hidden>Teach full commands</button>
               <button id="teach" hidden>Teach my voice</button>
             </div>
             <div id="training" hidden>
@@ -255,6 +259,7 @@
             in standby. Close to clear.
           </p>
           <button id="teachBulb" hidden>Teach bulb on and off</button>
+          <button id="forgetNamed" hidden>Delete full command patterns</button>
           <button id="forgetBulb" hidden>Delete bulb patterns</button>
           <button id="forgetVoice" hidden>Delete voice pattern</button>
         </details>

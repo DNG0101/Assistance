@@ -40,8 +40,8 @@ try:
             const finish=(fn,v)=>{clearTimeout(timer);worker.terminate();fn(v)}
             worker.onerror=e=>finish(reject,Error(e.message))
             worker.onmessage=({data})=>{
-              if(data.type==='ready')worker.postMessage({type:'audio',id:1,pcm},[pcm.buffer])
-              if(data.type==='result')finish(resolve,data.text)
+              if(data.type==='ready')worker.postMessage({type:'audio',id:1,pcm,review:options.review},[pcm.buffer])
+              if(data.type==='result')finish(resolve,options.review?data:data.text)
               if(data.type==='error')finish(reject,Error(data.message))
             }
             worker.postMessage({type:'init',...options})
@@ -51,6 +51,10 @@ try:
         print("Whisper real PCM transcription:", repr(result), flush=True)
         assert isinstance(result, str) and result.strip(), "Whisper returned no text"
         assert page.evaluate("""async text => (await import('./native.js')).nlpPower(text) === true""", result)
+        review = page.evaluate(transcribe, {"review": True})
+        assert 0.5 <= review["confidence"] <= 1, review
+        assert page.evaluate("""async text => (await import('./native.js')).nlpPower(text) === true""", review["text"])
+        print("English scored Whisper second pass verified", flush=True)
         multilingual = page.evaluate(transcribe, {"model": "Xenova/whisper-tiny", "language": "english"})
         print("Multilingual Whisper real PCM transcription (English fixture):", repr(multilingual), flush=True)
         assert page.evaluate("""async text => (await import('./native.js')).nlpPower(text) === true""", multilingual)

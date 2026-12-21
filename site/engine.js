@@ -436,7 +436,9 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
     // All recognition, voicing and enrollment use a consistent 16 kHz.
     data = pcm16k(data)
     const { rms, floor, speech, above, gain, clipping } = level.process(data)
-    if (!run.reading && (run.learning || run.profile?.length || run.controls)) {
+    if (run.reviewAudio && !run.reading && !run.training && !run.muted)
+      run.window.add(frames,data)
+    if (!run.reading && (run.learning || run.profile?.length || run.controls || run.named)) {
       const phrase = detector.add(data, frames / 10, above, speech)
       if (phrase && phrase.start >= run.cutoff) run.onPhrase(phrase)
     } else detector.reset()

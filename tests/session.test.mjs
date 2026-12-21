@@ -660,3 +660,56 @@ test('mixed-language power commands preserve exact direction',()=>{
     assert.equal(nlpPower(phrase),false,phrase)
   assert.equal(nlpPower('लाइट को बंद मत करो'),null)
 })
+
+import { AudioWindow, needsReview, review, personalCommand, orderedFinals } from '../site/hybrid.js'
+
+const spoken = (s, conf=.85) => s.split(' ').map((word,i)=>({word,conf,start:i*.3,end:i*.3+.25}))
+const wakeNames = [['raju']]
+test('Second pass skips idle audio, literal speech and recognized commands',()=>{
+  for (const phrase of ['people chatting','raju type bulb on','raju bulb off','raju clear transcript'])
+    assert.equal(needsReview(spoken(phrase),wakeNames,false),false,phrase)
+  assert.equal(needsReview(spoken('raju what are you doing'),wakeNames,false),true)
+})
+test('Review cannot invent actions, lose a negation or accept scores below 50%',()=>{
+  const run=(text,confidence=.5,first='raju what are you doing')=>
+    review(spoken(first),wakeNames,[],[],{text,confidence})
+  for(const text of ['Raju bulb off','Raju clear transcript','Raju turn on the light','Raju delete last word','Thank you for watching'])
+    assert.deepEqual(run(text),{})
+  assert.deepEqual(run('Raju what are you doing',.49),{})
+  assert.deepEqual(run('Raju I am going',.8,'raju i am not going'),{})
+  assert.deepEqual(run('Raju, what are you doing?'),{dictation:'what are you doing'})
+})
+test('Audio history is bounded, copied, gap checked and erasable',()=>{
+  const audio=new AudioWindow(), frame=new Float32Array(1600).fill(.25)
+  for(let i=1;i<=270;i++)audio.add(i,frame)
+  frame.fill(0)
+  assert.equal(audio.read(0,.4),null)
+  assert.equal(audio.read(20,21)[0],.25)
+  audio.add(272,frame)
+  assert.equal(audio.read(26.8,27.2),null)
+  audio.clear()
+  assert.equal(audio.read(20,21),null)
+})
+test('Full phrase training rejects ordinary questions, opposite and negative evidence',()=>{
+  const sample=n=>Array.from({length:30},()=>Array(16).fill(n))
+  const refs=n=>Array(3).fill(sample(n))
+  const profile={on:refs(10),off:refs(-10),other:refs(30)}
+  const check=(n,text)=>personalCommand(profile,sample(n),[spoken(text)])
+  assert.equal(check(10,'raju bulb on'),true)
+  assert.equal(check(-10,'raju bulb off'),false)
+  assert.equal(check(30,'raju bulb off'),null)
+  for(const text of ['raju bulb off','raju do not turn on the light','raju what are you doing','raju type bulb on'])
+    assert.equal(check(10,text),null)
+})
+test('Stopping recognition discards a pending second pass',async()=>{
+  let finish
+  const run={abort:new AbortController(),session:{names:wakeNames,remaining:()=>0},window:{read:()=>new Float32Array(1600)},reviewAudio:()=>new Promise(r=>finish=r)}
+  const accepted=[]
+  const handle=orderedFinals(run,w=>accepted.push(w),()=>{})
+  handle(spoken('raju what are you doing'))
+  handle(spoken('raju bulb on'))
+  run.abort.abort()
+  finish({text:'raju hello',confidence:1})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(accepted,[])
+})

@@ -1,6 +1,15 @@
 # Assistance
 
-A personal, English-language voice assistant for GitHub Pages. Speech processing runs in the browser. The first visit needs a connection for the app and a roughly 46 MB download including the model.
+For English wake-name commands, select **Offline Vosk**. This is the default on a fresh visit. Returning users keep their previous engine. The first download is about 46 MB. Browser Web Speech may use the browser provider's servers and accepts direct commands. Select Offline Vosk for the ten-second wake window.
+
+### Optional local improvements
+
+- **Add Whisper for local dictation** reuses the English Transformers.js worker on GitHub Pages. Allow about 75 MB extra on first use. Vosk handles wake timing and clear commands. Whisper reviews eligible speech in order. The mean top-token probability must reach 50% and the transcript must agree with the first pass before it can replace text. This score does not measure real-world accuracy. The second pass cannot create edit commands. If it fails, Vosk continues. Up to 26 seconds of mono audio stay in a rolling memory buffer while this option runs. Stopping clears the buffer. Model files can be reused offline while cached.
+- **Microphone & audio test → Teach full commands** asks for three examples each of the named on command, off command and an ordinary question. Pause for a second between examples. Select **Save voice pattern**. Spectral features stay in local browser storage. The question provides a comparison sample to help reject unrelated sounds. Conflicting directions and negative words veto a match. This does not authenticate the speaker. Delete the saved patterns in settings or change the name.
+- Try an unrelated sentence and an unnamed command after ten seconds of silence. Check the heard words in the audio panel. Speech during an active window can become dictation. No recognizer guarantees perfect rejection.
+
+### Getting started
+
 
 1. Every opening shows the name screen. Enter **Raju** or another name, or keep the prefilled name. Tap **Save and Continue**, allow microphone access and wait for the wake prompt.
 2. Say **“Raju bulb on”** and **“Raju bulb off”** to control the virtual light without changing your transcript. Say **“Raju what are you doing”** to append **raju what are you doing**.
@@ -281,8 +290,8 @@ bundles the runtime, WASM and model at an immutable upstream revision. The
 model files are checked against Git/LFS object digests; the service worker
 verifies and lazily caches the resulting same-origin files. No microphone
 audio is sent to Hugging Face or any external inference API. The first use
-requires a substantial model/runtime download. This model is English-only.
-Browser speech remains the default; select Local Whisper AI when the browser
+requires a substantial model/runtime download. The English model is separate from the multilingual model.
+Offline Vosk is the default. Select Local Whisper AI when the browser
 service misunderstands your voice. Vosk remains available as a fallback.
 
 The local utterance buffer uses pre-roll, a speech qualification gate,
@@ -321,8 +330,7 @@ Explicit offline Vosk retains its original wake-word behavior, while recovery
 uses direct power commands. Browser phrase biasing (when supported) prioritizes
 the configured name and canonical bulb commands. Complete Telugu, Hindi and
 Romanized variants are recognized by the local command parser; actual Telugu
-and Hindi speech recognition still depends on a compatible browser language
-engine (the bundled Whisper is English-only).
+and Hindi speech recognition can use the multilingual Whisper bundle or a compatible browser engine.
 
 The real Whisper browser test now checks both the actual model transcription
 and the full application microphone/PCM, endpoint, inference, NLP and visual
