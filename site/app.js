@@ -5,6 +5,7 @@ import { cleanName, normalize, Session, wakePrefix } from './session.js'
 import { load, connect, reconcile, actionConflict, blocked } from './engine.js'
 import { browserRecognizer, startBrowserSpeech, nlpPower, choosePower } from './native.js'
 import { connectWhisper } from './whisper.js'
+import { nextEngine, resolveEngine } from './recovery.js'
 
 const $ = (id) => document.getElementById(id)
 const key = 'assistance:' + location.pathname.replace(/index\.html$/, '')
@@ -30,7 +31,7 @@ try {
   if (validProfile(saved?.controls?.on) && validProfile(saved?.controls?.off))
     controls = saved.controls
   personalMode = !!controls && saved?.personalMode === true
-  if (saved) speechMode = ['browser','device','offline','whisper'].includes(saved.speechMode) ? saved.speechMode : 'offline'
+  if (saved) speechMode = ['browser','device','offline','whisper','auto'].includes(saved.speechMode) ? saved.speechMode : 'offline'
   if (['en-IN','en-US','en-GB','te-IN','hi-IN'].includes(saved?.speechLang)) speechLang=saved.speechLang
 } catch {}
 function save() {
@@ -668,12 +669,20 @@ function handleRecognized(run,raw,confidence,alternatives,start,end,source){
   const result=run.session.final(words,{verifiedOnly:true,includeName:$('includeName').checked,literalOnly:literal})
   if(current===run)$('help').textContent=result||'Say “bulb on” or “bulb off”.'
 }
+function recoverEngine(engine,reason) {
+  const next=nextEngine(engine,reason)
+  if (!next) return stop('Microphone or recognition unavailable. Allow microphone access and tap to retry.')
+  stop()
+  $('notice').textContent=(engine==='whisper'?'Whisper AI':'Browser speech')+
+    ' unavailable ('+reason+'). Trying '+(next==='whisper'?'local Whisper AI':'offline Vosk')+'.'
+  return start(false,next)
+}
 function startNative() {
   const Ctor=browserRecognizer()
   const local=speechMode==='device'
+  const engine=local?'device':'browser'
   if (!Ctor || (local && !('processLocally' in Ctor.prototype))) {
-    $('notice').textContent='Browser speech unavailable. Using offline recognition without training.'
-    return start(false,true)
+    return recoverEngine(engine,'unsupported')
   }
   const run=current={abort:new AbortController(),native:true,now:0,cutoff:0,
     commandUntil:0,resetDetector:()=>{},phrases:[]}
@@ -686,13 +695,7 @@ function startNative() {
   show('PERMISSION_REQUIRED','Allow browser speech recognition. No training needed.')
   const fallback=code=>{
     if(current!==run)return
-    if(['not-allowed','service-not-allowed','NotAllowedError','audio-capture'].includes(code)){
-      stop('Microphone or speech permission unavailable. Allow access or choose Offline Vosk.')
-      return
-    }
-    stop()
-    $('notice').textContent='Browser speech unavailable ('+code+'). Switching to offline recognition.'
-    start(false,true)
+    recoverEngine(engine,code)
   }
   const onText=(raw,final,confidence,alternatives)=>{
     if(current!==run || run.reading)return
@@ -707,6 +710,7 @@ function startNative() {
     if(current!==run)return
     try{
       const dispose=startBrowserSpeech({Ctor,lang:speechLang,local,onText,
+        hints:[name,alias,'bulb on','bulb off','turn on the light','turn off the light'],
         onState:state=>{
           if(current!==run)return
           if(state==='listening'){
@@ -730,9 +734,10 @@ function startNative() {
 async function start(quick = false, fallback = false) {
   if (current) return
   if (document.hidden) return stop('Open this tab before starting the microphone.')
-  const whisper=!quick&&!fallback&&!personalMode&&speechMode==='whisper'
-  if (!quick && !fallback && !personalMode && !whisper && speechMode!=='offline') return startNative()
   const localOnly = quick === true || (personalMode && !!controls)
+  const selected=resolveEngine(speechMode,fallback,localOnly)
+  const whisper=selected==='whisper'
+  if (selected==='browser'||selected==='device') return startNative()
   if (
     !navigator.mediaDevices?.getUserMedia ||
     !window.AudioWorkletNode ||
@@ -754,7 +759,7 @@ async function start(quick = false, fallback = false) {
     phrases: [],
     localOnly,
     whisper,
-    directPower: fallback,
+    directPower: !!fallback,
   })
   const fail = (message) => {
     if (current === run)
@@ -862,9 +867,7 @@ async function start(quick = false, fallback = false) {
       show('MODEL_LOADING','Preparing local Whisper AI…')
       const fallbackLocal=message=>{
         if(current!==run)return
-        stop()
-        $('notice').textContent='Whisper unavailable ('+message+'). Switching to offline Vosk.'
-        start(false,true)
+        recoverEngine('whisper',message)
       }
       await connectWhisper(run,{
         onReady:()=>{if(current===run){
@@ -875,6 +878,7 @@ async function start(quick = false, fallback = false) {
           if(current!==run)return
           run.now=now
           $('level').value=level
+          $('count').textContent=run.session.remaining(now)?Math.ceil(run.session.remaining(now))+' s':''
           $('monitor').textContent=run.input+' · Whisper AI · '+(info.speech?'Speech detected':'Listening')
         },
         onText:(raw,start,end)=>{
@@ -894,11 +898,17 @@ async function start(quick = false, fallback = false) {
     if (current !== run) return
     clearTimeout(run.timer)
     listen(run, fail)
+    if (run.directPower) {
+      $('notice').textContent='Offline Vosk fallback · no training required.'
+      $('help').textContent='Say “bulb on” or “bulb off”.'
+    }
     if (run.localOnly) {
       $('notice').textContent = 'Lightweight bulb mode: no speech model download.'
       if (!run.controls || quick === true) beginTraining(true, true)
     }
   } catch (e) {
+    if (whisper && run.stream && current===run)
+      return recoverEngine('whisper', e.name || 'initialization-failed')
     fail(
       {
         NotAllowedError:

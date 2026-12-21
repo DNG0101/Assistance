@@ -37,8 +37,12 @@ export async function connectWhisper(run,{onReady,onFrame,onText,onStatus,onErro
     if(data.type==='result'&&active?.id===data.id){
       clearTimeout(timer)
       const item=active;active=null
-      if(item.generation===generation&&!run.muted&&!run.reading&&item.start>=run.cutoff)
-        onText(data.text,item.start,item.end)
+      // Ignore common non-speech annotations; never route a model-generated
+      // music/silence marker as a command or transcript.
+      const text=String(data.text||'').trim()
+      if(item.generation===generation&&!run.muted&&!run.reading&&item.start>=run.cutoff&&
+         text&&!/^(?:\[[^\]]+\]|\([^()]+\)|[♪♫\s]+)$/.test(text))
+        onText(text,item.start,item.end)
       drain()
     }
   }

@@ -1,7 +1,7 @@
 """Run the genuine packaged Whisper model, without any external audio API."""
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from threading import Thread
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
 from audio import synth
 
 
@@ -11,12 +11,15 @@ class Quiet(SimpleHTTPRequestHandler):
 
 
 synth("Please turn on the light.", ".cache/whisper-test.wav")
+synth("Please turn off the light.", ".cache/whisper-off.wav")
 server = ThreadingHTTPServer(("127.0.0.1", 0), Quiet)
 Thread(target=server.serve_forever, daemon=True).start()
 url = f"http://127.0.0.1:{server.server_port}/dist/"
 try:
     with sync_playwright() as p:
-        browser = p.chromium.launch(args=["--no-sandbox", "--no-proxy-server"])
+        browser = p.chromium.launch(args=["--no-sandbox", "--no-proxy-server",
+                                         "--use-fake-device-for-media-stream",
+                                         "--use-fake-ui-for-media-stream"])
         context = browser.new_context(service_workers="block")
         page = context.new_page()
         errors = []
@@ -46,6 +49,47 @@ try:
         }""")
         print("Whisper real PCM transcription:", repr(result), flush=True)
         assert isinstance(result, str) and result.strip(), "Whisper returned no text"
+        assert page.evaluate("""async text => (await import('./native.js')).nlpPower(text) === true""", result)
+        assert not errors, errors
+        context.close()
+        # Genuine model + real PCM through the actual application capture path.
+        context = browser.new_context(service_workers="block", permissions=["microphone"])
+        page = context.new_page()
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("""(() => {
+          const original = AudioContext.prototype.createMediaStreamSource
+          AudioContext.prototype.createMediaStreamSource = function(stream) {
+            window.whisperTrack=stream.getAudioTracks()[0]
+            const source=original.call(this,stream)
+            const mute=this.createGain(), input=this.createGain()
+            mute.gain.value=0
+            source.connect(mute).connect(input)
+            window.playWhisper=async path=>{
+              const player=this.createBufferSource()
+              player.buffer=await this.decodeAudioData(await fetch(path).then(r=>r.arrayBuffer()))
+              player.connect(input)
+              player.start(.1+this.currentTime)
+            }
+            return input
+          }
+        })()""")
+        page.goto(url)
+        page.set_default_timeout(180000)
+        page.fill("#name","Raju")
+        page.select_option("#setupEngine","auto")
+        page.click(".primary")
+        expect(page.locator("#notice")).to_contain_text("Local Whisper AI",timeout=180000)
+        expect(page.locator("#power")).to_have_text("OFF")
+        page.evaluate("playWhisper('../.cache/whisper-test.wav')")
+        expect(page.locator("#power")).to_have_text("ON",timeout=90000)
+        print("Whisper PCM → microphone capture → VAD → NLP → ON: PASS",flush=True)
+        page.wait_for_timeout(900)
+        page.evaluate("playWhisper('../.cache/whisper-off.wav')")
+        expect(page.locator("#power")).to_have_text("OFF",timeout=90000)
+        print("Whisper PCM → microphone capture → VAD → NLP → OFF: PASS",flush=True)
+        page.click("#mic")
+        assert page.evaluate("whisperTrack.readyState==='ended'")
         assert not errors, errors
         context.close()
         browser.close()

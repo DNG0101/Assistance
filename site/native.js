@@ -28,7 +28,12 @@ export function nlpPower(value, names = []) {
   if (/^(?:turn|switch|power) (?:it )?on$/.test(text)) return true
   if (/^(?:turn|switch|power) (?:it )?off$/.test(text)) return false
   if (/^(?:బల్బ్|బల్బు|లైట్|దీపం) (?:ఆన్|ఆన్ చేయి|ఆన్ చేయండి|వెలిగించు)$/.test(text)) return true
-  if (/^(?:బల్బ్|బల్బు|లైట్|దీపం) (?:ఆఫ్|ఆఫ్ చేయి|ఆఫ్ చేయండి|ఆర్పు)$/.test(text)) return false
+  if (/^(?:బల్బ్|బల్బు|లైట్|దీపం) (?:ఆఫ్|ఆఫ్ చేయి|ఆఫ్ చేయండి|ఆర్పు|ఆపేయి|ఆపండి)$/.test(text)) return false
+  if (/^(?:లైట్|బల్బ్|బల్బు|దీపం) (?:వేయి|వేయండి|వెలిగించండి)$/.test(text)) return true
+  if (/^(?:बल्ब|लाइट|बत्ती) (?:ऑन|चालू|ऑन करो|चालू करो|चालू कर दो|जला दो)$/.test(text)) return true
+  if (/^(?:बल्ब|लाइट|बत्ती) (?:ऑफ|बंद|ऑफ करो|बंद करो|बंद कर दो|बुझा दो)$/.test(text)) return false
+  if (/^(?:bulb|light|batti) (?:chalu karo|chalu kar do|jala do|veyi|veyyi|veyandi)$/.test(text)) return true
+  if (/^(?:bulb|light|batti) (?:band karo|band kar do|bujha do|apeyyi|aapeyyi|apandi)$/.test(text)) return false
   return null
 }
 // Alternative hypotheses can rescue a short command only when the
@@ -63,7 +68,7 @@ export function browserRecognizer(scope = globalThis) {
 }
 // Like JSVoice/annyang, use final results only, restart cleanly after service
 // endpoints, and keep permission failures separate from transient failures.
-export function startBrowserSpeech({Ctor,lang,local=false,onText,onState,onFailure,
+export function startBrowserSpeech({Ctor,lang,local=false,onText,onState,onFailure,hints=[],
   schedule=(fn,ms)=>setTimeout(fn,ms),cancel=id=>clearTimeout(id),startupMs=30000}) {
   const r = new Ctor()
   if (local && !('processLocally' in r)) throw Error('On-device recognition unavailable')
@@ -72,6 +77,12 @@ export function startBrowserSpeech({Ctor,lang,local=false,onText,onState,onFailu
   r.continuous=true
   r.interimResults=true
   r.maxAlternatives=3
+  // Newer browser implementations offer phrase biasing. Unsupported engines
+  // continue normally; never depend on this optional API.
+  try {
+    const Phrase=globalThis.SpeechRecognitionPhrase
+    if(Phrase&&'phrases' in r) r.phrases=[...new Set(hints.filter(Boolean))].slice(0,16).map(text=>new Phrase(text,2))
+  } catch {}
   let closed=false,timer=null,watchdog=null,retries=0,startedAt=0,failed=false
   const completed=new Set()
   const clearStartup=()=>{

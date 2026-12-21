@@ -53,6 +53,7 @@
         <select id="setupEngine">
           <option value="browser">Browser Web Speech API (recommended)</option>
           <option value="device">Browser on-device speech (if available)</option>
+          <option value="auto">Automatic private (Whisper → Vosk)</option>
           <option value="whisper">Local Whisper AI (English, no training)</option>
           <option value="offline">Offline Vosk (local model)</option>
         </select>
@@ -94,6 +95,7 @@
             <select id="speechEngine">
               <option value="browser">Browser Web Speech API</option>
               <option value="device">Browser on-device speech</option>
+              <option value="auto">Automatic private (Whisper → Vosk)</option>
               <option value="whisper">Local Whisper AI (English)</option>
               <option value="offline">Offline Vosk</option>
             </select>
@@ -105,7 +107,7 @@
               <option value="te-IN">Telugu</option>
               <option value="hi-IN">Hindi</option>
             </select>
-            <p>Browser speech and local Whisper AI accept direct bulb commands without a wake name or training. Whisper downloads a pretrained English model from this GitHub Pages site; audio stays on your device. Vosk is the fallback.</p>
+            <p>Browser speech and local Whisper AI accept direct bulb commands without a wake name or training. Whisper downloads a pretrained English model from this GitHub Pages site; audio stays on your device. Browser-service failures try Whisper first, then Vosk. Automatic private never uses an online speech service.</p>
             <p id="help"></p>
             <meter
               id="level"

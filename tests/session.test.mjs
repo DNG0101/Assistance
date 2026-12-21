@@ -611,3 +611,26 @@ test('Whisper utterances preserve pre-roll, require voiced frames and stop at si
   assert.ok(segment.start<.1)
   for(let i=13;i<=40;i++)assert.equal(b.add(packet,i/10,true,false),null)
 })
+
+
+import {nextEngine,resolveEngine} from '../site/recovery.js'
+test('recovery never loops or sends local audio to the browser service',()=>{
+  assert.equal(nextEngine('browser','network'),'whisper')
+  assert.equal(nextEngine('device','unsupported'),'whisper')
+  assert.equal(nextEngine('whisper','timeout'),'offline')
+  assert.equal(nextEngine('offline','timeout'),null)
+  for(const mode of ['browser','device','whisper','offline'])
+    assert.equal(nextEngine(mode,'not-allowed'),null)
+  assert.equal(resolveEngine('auto'),'whisper')
+  assert.equal(resolveEngine('browser','whisper'),'whisper')
+  assert.equal(resolveEngine('browser','offline'),'offline')
+  assert.equal(resolveEngine('whisper',false,true),'personal')
+})
+test('Indian language command forms are complete, with no opposite-direction guesses',()=>{
+  for(const phrase of ['लाइट चालू करो','बत्ती जला दो','light chalu karo','light veyyi','లైట్ వేయండి'])
+    assert.equal(nlpPower(phrase),true,phrase)
+  for(const phrase of ['लाइट बंद करो','बत्ती बुझा दो','light band karo','light aapeyyi','లైట్ ఆపండి'])
+    assert.equal(nlpPower(phrase),false,phrase)
+  for(const phrase of ['लाइट बंद मत करो','light on and off','light band karo or on','లైట్ ఆన్ చేయవద్దు'])
+    assert.equal(nlpPower(phrase),null,phrase)
+})

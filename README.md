@@ -309,3 +309,25 @@ TensorFlow.js and Sherpa-ONNX models and whisper.cpp binary are not separately
 bundled. They would duplicate audio/model compute, require additional model
 files, and do not provide a universal accuracy guarantee. The existing
 optional acoustic enrollment is retained but not required.
+
+
+### Automatic engine recovery and stronger verification
+
+Automatic private starts Whisper and falls back once to offline Vosk. Native
+browser mode tries local Whisper if the browser service is unavailable, then
+Vosk. Permission denial and unavailable microphones stop rather than retrying
+indefinitely. Local modes never promote themselves to a remote speech service.
+Explicit offline Vosk retains its original wake-word behavior, while recovery
+uses direct power commands. Browser phrase biasing (when supported) prioritizes
+the configured name and canonical bulb commands. Complete Telugu, Hindi and
+Romanized variants are recognized by the local command parser; actual Telugu
+and Hindi speech recognition still depends on a compatible browser language
+engine (the bundled Whisper is English-only).
+
+The real Whisper browser test now checks both the actual model transcription
+and the full application microphone/PCM, endpoint, inference, NLP and visual
+bulb state path for ON and OFF, without enrollment. It also verifies microphone
+release on stop. The fixture uses synthetic recorded English audio rather than
+a live human voice. This adapts JSVoice's hybrid fallback/circuit breaker
+concept, Whisper Web's worker pipeline, TFJS's rejection rules, Sherpa's
+endpoint approach and whisper.cpp's command mode without duplicating models.
