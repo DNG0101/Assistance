@@ -954,36 +954,53 @@ export function verifyNamedPhrase(words, hints, check, narrow, names) {
     action(content)
   )
     return null
-  const tail = narrow.slice(1)
-  if (tail.length === 2 && intent(phrase(tail)) !== null) {
+  const passes = [narrow, check, hints]
+  const votes = passes.filter((seq) => {
+    const tail = seq.slice(1)
+    return (
+      tail.length === 2 &&
+      intent(phrase(tail)) !== null &&
+      tail.every((w) => w.conf >= 0.85) &&
+      Math.abs(tail[1].end - words.at(-1).end) <= 0.21 &&
+      Math.abs(tail[0].start - body[0].start) <= 0.18
+    )
+  })
+  if (votes.length) {
+    const chosen = votes[0],
+      tail = chosen.slice(1)
     if (
       body.length > 2 ||
-      !tail.every((w) => w.conf >= 0.85) ||
-      Math.abs(tail[1].end - words.at(-1).end) > 0.21 ||
-      Math.abs(tail[0].start - body[0].start) > 0.18 ||
       blocked(words, tail) ||
-      [hints, check].some(
+      passes.some(
         (seq) =>
-          seq[1]?.word !== tail[0].word ||
-          !(seq[1].conf >= 0.85) ||
-          Math.abs(seq[1].start - tail[0].start) > 0.17 ||
           blocked(
             seq.filter((w) => !/^(on|off)$/.test(w.word) || w.conf >= 0.6),
             tail,
           ) ||
-          /\b(type|write|dictate)\b/.test(phrase(seq)),
+          /\b(type|write|dictate|delete|clear|replace)\b/.test(phrase(seq)),
       )
     )
       return null
+    const nouns = passes.filter(
+      (seq) =>
+        seq[1]?.word === tail[0].word &&
+        seq[1].conf >= 0.45 &&
+        Math.abs(seq[1].start - tail[0].start) <= 0.17,
+    )
+    if (nouns.filter((seq) => seq[1].conf >= 0.85).length < 2) return null
+    // An isolated direction needs all three nouns plus an aligned,
+    // acoustically plausible wake. Never promote a weak direction.
+    const plausible =
+      words[0].word[0] === name[0] ||
+      (n === 1 &&
+        words[0].word.includes(name[0]) &&
+        words[1].end - words[0].start < 0.85)
     if (
-      words[0].word[0] !== name[0] &&
-      ![hints, check].every(
-        (seq) =>
-          phrase(seq) === phrase(narrow) && seq.every((w) => w.conf >= 0.9),
-      )
+      !plausible ||
+      (votes.length < 2 && (nouns.length < 3 || chosen !== narrow))
     )
       return null
-    return narrow
+    return chosen
   }
   // A short name can be split into two weak tokens. Require a third
   // aligned content word before accepting that boundary.

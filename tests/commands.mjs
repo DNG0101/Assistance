@@ -559,3 +559,51 @@ test('a short name split into two weak tokens requires aligned content', () => {
   )
   assert.equal(verifyNamedPhrase(raw, question, [], question, names), null)
 })
+
+test('combined name and command survive a weak device token across audio frames', () => {
+  const name = [['raju']]
+  const raw = [
+    { word: 'broad', start: 0.36, end: 0.72, conf: 0.89 },
+    { word: 'your', start: 0.72, end: 0.84, conf: 0.89 },
+    { word: 'mailbox', start: 0.87, end: 1.65, conf: 0.89 },
+  ]
+  const narrow = [
+    { word: 'raju', start: 0.416, end: 0.864, conf: 1 },
+    { word: 'bulb', start: 0.864, end: 1.248, conf: 1 },
+    { word: 'on', start: 1.248, end: 1.664, conf: 1 },
+  ]
+  const hints = narrow.slice(0, 2),
+    check = [
+      narrow[0],
+      { ...narrow[1], conf: 0.49 },
+      { word: 'you', start: 1.53, end: 1.68, conf: 0.25 },
+    ]
+  assert.equal(verifyNamedPhrase(raw, hints, check, narrow, name), narrow)
+  assert.equal(
+    verifyNamedPhrase(raw, hints, check.slice(0, 1), narrow, name),
+    null,
+  )
+  assert.equal(
+    verifyNamedPhrase(
+      raw,
+      hints,
+      [...check, { ...narrow[2], word: 'off' }],
+      narrow,
+      name,
+    ),
+    null,
+  )
+})
+test('two agreed directions survive an unknown device token on the other pass', () => {
+  const off = tokens('raju bulb off')
+  const partial = tokens('raju [unk] off')
+  const raw = [
+    tokens('roger')[0],
+    { word: 'mailbox', start: 0.3, end: 0.9, conf: 1 },
+  ]
+  assert.equal(verifyNamedPhrase(raw, off, off, partial, [['raju']]), off)
+  assert.equal(
+    verifyNamedPhrase(raw, off, off, tokens('raju not off'), [['raju']]),
+    null,
+  )
+})
