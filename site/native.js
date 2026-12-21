@@ -5,6 +5,13 @@ export function normalizeSpeech(value) {
     .replace(/[’']/g, '').replace(/[^\p{L}\p{M}\p{N}\s]/gu,' ')
     .replace(/\s+/g,' ').trim()
 }
+// Preserve multilingual text, digits and apostrophes in dictation. This is
+// separate from the command normalizer, which removes apostrophes for matching.
+export function speechTokens(value) {
+  return String(value ?? '').normalize('NFKC').toLowerCase()
+    .replace(/[’]/g,"'").replace(/[^\p{L}\p{M}\p{N}'\s]/gu,' ')
+    .trim().split(/\s+/).filter(Boolean)
+}
 export function nlpPower(value, names = []) {
   let text = normalizeSpeech(value)
   if (!text) return null
@@ -52,14 +59,21 @@ export function choosePower(raw,confidence,alternatives=[],names=[]){
   if (/\b(?:type|write|dictate)\b/.test(text))
     return {power:null,blocked:false}
   const good=c=>!Number.isFinite(c)||c===0||c>=0.5
-  const votes=alternatives.slice(0,3).filter(a=>good(a.confidence))
-    .map(a=>nlpPower(a.text,names)).filter(p=>p!==null)
+  const credible=alternatives.slice(0,3).filter(a=>good(a.confidence))
+  const votes=credible.map(a=>nlpPower(a.text,names)).filter(p=>p!==null)
+  // A credible contradictory or negated hypothesis is not a positive vote.
+  const veto=credible.some(a=>{
+    const s=normalizeSpeech(a.text)
+    return /\b(?:bulb|bulbs|light|lights|lamp|lamps)\b/.test(s)&&
+      /\b(?:on|off)\b/.test(s)&&
+      /\b(?:no|not|never|dont|cannot|cant|wont|without|type|write|dictate|instead)\b/.test(s)
+  })
   const device=/\b(?:bulb|bulbs|light|lights|lamp|lamps|well|ball|bowl)\b/.test(text)
   const direction=/\b(?:on|off)\b/.test(text)
   if (/\b(?:not|no|never|dont|cannot|cant|wont|without|if|why|how|what|said|say|instead)\b/.test(text))
     return {power:null,blocked:(device&&direction)||votes.length>0}
   if(first!==null){
-    if(!good(confidence)||votes.some(p=>p!==first))return {power:null,blocked:true}
+    if(!good(confidence)||veto||votes.some(p=>p!==first))return {power:null,blocked:true}
     return {power:first,blocked:false}
   }
   // The alternative must corroborate a complete command shape, not just a
@@ -67,7 +81,7 @@ export function choosePower(raw,confidence,alternatives=[],names=[]){
   const repaired=text.replace(/\b(?:well|ball|bowl|bulbs?)\b/g,'bulb')
   const candidate=nlpPower(repaired,names)
   if(candidate===null)return {power:null,blocked:device&&direction&&votes.length>0}
-  if(!good(confidence)||!votes.length||votes.some(p=>p!==candidate))
+  if(!good(confidence)||veto||!votes.length||votes.some(p=>p!==candidate))
     return {power:null,blocked:true}
   return {power:candidate,blocked:false}
 }

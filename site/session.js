@@ -236,7 +236,7 @@ export class Session {
       this.set('SILENCE_MONITORING')
       return 'Voice action · ' + edit.kind
     }
-    let power = literal ? null : intent(text)
+    let power = literal || options.nlpOnlyPower ? null : intent(text)
     if (!literal) {
       const appliance = /\b(bulb|lights?)\b/.test(text)
       if (options.blocked && (power !== null || appliance || options.uncertain))

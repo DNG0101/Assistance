@@ -60,6 +60,12 @@ try:
         page.evaluate("mockSpeech.emit('type bulb off',true,.9,6)")
         assert "bulb off" in page.input_value("#text").lower()
         expect(page.locator("#power")).to_have_text("ON")
+        page.evaluate("mockSpeech.emit('Raju నాకు తెలుగు తెలుసు',true,.9,7)")
+        assert "నాకు తెలుగు తెలుసు" in page.input_value("#text")
+        page.evaluate("mockSpeech.emit('Raju मुझे हिंदी आती है',true,.9,8)")
+        assert "मुझे हिंदी आती है" in page.input_value("#text")
+        page.evaluate("mockSpeech.emit('Raju bulb off చేయవద్దు',true,.9,9)")
+        expect(page.locator("#power")).to_have_text("ON")
         page.evaluate("mockSpeech.onend()")
         # Poll via the supported evaluate API, not wait_for_function's
         # string evaluator (blocked by the production CSP).

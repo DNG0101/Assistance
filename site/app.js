@@ -4,7 +4,7 @@ import { distance, matches, classify, validProfile, commandScores } from './acou
 import { config } from './config.js'
 import { cleanName, normalize, Session, wakePrefix } from './session.js'
 import { load, connect, reconcile, actionConflict, blocked } from './engine.js'
-import { browserRecognizer, startBrowserSpeech, nlpPower, choosePower } from './native.js'
+import { browserRecognizer, startBrowserSpeech, nlpPower, choosePower, speechTokens } from './native.js'
 import { connectWhisper } from './whisper.js'
 import { whisperOptions } from './whisper-options.js'
 import { nextEngine, resolveEngine } from './recovery.js'
@@ -706,11 +706,11 @@ function handleRecognized(run,raw,confidence,alternatives,start,end,source){
     $('help').textContent='Command uncertain or negated. No change.'
     return
   }
-  const tokens=normalize(raw).split(' ').filter(Boolean)
+  const tokens=speechTokens(raw)
   if(!tokens.length)return
   const conf=Number.isFinite(confidence)&&confidence>0?confidence:1
   const words=tokens.map((word,i)=>({word,conf,start:start+(end-start)*i/tokens.length,end:start+(end-start)*(i+1)/tokens.length}))
-  const result=run.session.final(words,{verifiedOnly:true,includeName:$('includeName').checked,literalOnly:literal})
+  const result=run.session.final(words,{verifiedOnly:true,includeName:$('includeName').checked,literalOnly:literal,nlpOnlyPower:true})
   if(current===run)$('help').textContent=result||'Say “bulb on” or “bulb off”.'
 }
 function recoverEngine(engine,reason) {
@@ -931,10 +931,16 @@ async function start(quick = false, fallback = false) {
           $('count').textContent=run.session.remaining(now)?Math.ceil(run.session.remaining(now))+' s':''
           $('monitor').textContent=run.input+' · Whisper AI ('+run.whisperOptions.label+') · '+(info.speech?'Speech detected':'Listening')
         },
-        onText:(raw,start,end)=>{
+        onText:(raw,start,end,confidence)=>{
           if(current!==run)return
-          $('result').textContent='Heard: '+raw
-          handleRecognized(run,raw,undefined,[],start,end,'local Whisper AI')
+          $('result').textContent='Heard: '+raw+(Number.isFinite(confidence)?' · token score '+Math.round(confidence*100)+'%':'')
+          // The English greedy token score is an estimate, not calibrated
+          // word confidence. Reject weak/empty scored results before routing.
+          if(Number.isFinite(confidence)&&confidence<config.commandConfidence){
+            $('help').textContent='Low recognition score. Repeat the phrase.'
+            return
+          }
+          handleRecognized(run,raw,confidence,[],start,end,'local Whisper AI')
         },
         onStatus:message=>{if(current===run)$('help').textContent=message},
         onError:fallbackLocal

@@ -713,3 +713,25 @@ test('Stopping recognition discards a pending second pass',async()=>{
   await new Promise(resolve=>setImmediate(resolve))
   assert.deepEqual(accepted,[])
 })
+
+
+import { speechTokens } from '../site/native.js'
+test('Multilingual dictation retains scripts, combining marks, digits and contractions',()=>{
+  assert.deepEqual(speechTokens("Raju, నేను 25 ఏళ్ల వాడిని"),['raju','నేను','25','ఏళ్ల','వాడిని'])
+  assert.deepEqual(speechTokens("Raju मुझे 100 रुपये चाहिए"),['raju','मुझे','100','रुपये','चाहिए'])
+  assert.deepEqual(speechTokens("I don’t know"),['i',"don't",'know'])
+  const notes=[],session=new Session('Raju',(state,data)=>{if(state==='TRANSCRIBING')notes.push(data)})
+  const words=speechTokens('Raju నాకు తెలుగు తెలుసు').map((word,i)=>({word,conf:.9,start:i*.2,end:i*.2+.1}))
+  session.final(words,{verifiedOnly:true,nlpOnlyPower:true,includeName:false})
+  assert.equal(notes[0],'నాకు తెలుగు తెలుసు.')
+})
+test('Credible negative alternatives veto an otherwise valid power result',()=>{
+  assert.equal(choosePower('bulb on',.95,[{text:'do not turn on the bulb',confidence:.8}]).power,null)
+  assert.equal(choosePower('bulb off',.95,[{text:'type bulb off',confidence:.8}]).power,null)
+  assert.equal(choosePower('bulb on',.95,[{text:'do not turn on the bulb',confidence:.2}]).power,true)
+})
+test('NLP-only mode cannot strip foreign-script negation into an English power command',()=>{
+  const events=[],s=new Session('Raju',(state,data)=>events.push([state,data]))
+  s.final(speechTokens('Raju bulb on చేయవద్దు').map((word,i)=>({word,conf:1,start:i*.2,end:i*.2+.1})),{verifiedOnly:true,nlpOnlyPower:true})
+  assert.equal(events.some(([state])=>state==='COMMAND_EXECUTED'),false)
+})

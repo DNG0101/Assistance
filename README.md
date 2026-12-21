@@ -362,3 +362,30 @@ accepted only in bounded complete command forms. The worker limits generated
 tokens and selects only known model identifiers and supported language prompts.
 The same audio VAD, noise rejection, endpoint, bounded queues and resource
 cleanup described above are retained.
+
+
+### Scored English recognition and Unicode-safe dictation
+
+Standalone English Whisper now uses the same greedy-token score estimator
+already validated for the optional local second pass. Results below 0.5 are
+rejected before command execution or transcription. The displayed token score
+is an uncalibrated decoding heuristic, not a measured recognition accuracy.
+Multilingual Whisper remains on its language-conditioned inference pipeline
+without inventing confidence values. The browser engine also rejects credible
+alternative hypotheses containing negated/literal power requests.
+
+Browser and Whisper dictation preserve Unicode letters, combining marks,
+numbers and contractions, including Hindi and Telugu. Their complete-utterance
+NLP router is the sole power-command parser for these engines, preventing
+a second ASCII-only parser from removing foreign-language context and
+accidentally activating the bulb. English-only Vosk and its existing tests
+are unchanged. Worker transfer failures are handled by the existing local
+fallback chain.
+
+The test suite checks Unicode text through the actual browser application with
+mocked recognition events, mixed-script negation rejection, alternative vetoes,
+and actual scored English Whisper inference through the microphone/endpoint/
+NLP/visual bulb path. Native-language acoustic accuracy is not established by
+these tests. Relevant upstream patterns: JSVoice command routing, Whisper Web
+worker inference, TFJS confidence gating, Sherpa-ONNX endpoint/reset handling,
+and whisper.cpp token-logprob command validation.

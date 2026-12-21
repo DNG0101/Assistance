@@ -44,7 +44,8 @@ self.onmessage = async ({ data }) => {
     try {
       if (data.review && !language) {
         // Mean top-token probability for greedy decoding. This is distinct
-        // from Vosk word scores and is never used to manufacture a wake.
+        // from Vosk word scores; it is a heuristic, not calibrated confidence.
+        // Used both for the local English engine and the optional second pass.
         let sum = 0,
           count = 0
         const measure = (_, scores) => {

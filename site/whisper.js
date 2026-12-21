@@ -24,9 +24,14 @@ export async function connectWhisper(run,{onReady,onFrame,onText,onStatus,onErro
     active=queue.shift()
     timer=setTimeout(()=>fail('Whisper inference timed out'),45000)
     const {pcm,id}=active
-    worker.postMessage({type:'audio',id,pcm},[pcm.buffer])
+    // English uses the already-tested scored greedy decoder. Multilingual
+    // retains the language-conditioned pipeline and reports no fake score.
+    try {
+      worker.postMessage({type:'audio',id,pcm,review:!run.whisperOptions?.language},[pcm.buffer])
+    } catch(e) {fail(e.message||'Whisper audio transfer failed')}
   }
   worker.onerror=e=>fail(e.message||'Whisper worker failed')
+  worker.onmessageerror=()=>fail('Whisper message could not be decoded')
   worker.onmessage=({data})=>{
     if(closed)return
     if(data.type==='progress'){onStatus('Loading AI model · '+Math.round(data.progress||0)+'%');return}
@@ -42,7 +47,7 @@ export async function connectWhisper(run,{onReady,onFrame,onText,onStatus,onErro
       const text=String(data.text||'').trim()
       if(item.generation===generation&&!run.muted&&!run.reading&&item.start>=run.cutoff&&
          text&&!/^(?:\[[^\]]+\]|\([^()]+\)|[♪♫\s]+)$/.test(text))
-        onText(text,item.start,item.end)
+        onText(text,item.start,item.end,Number.isFinite(data.confidence)?data.confidence:undefined)
       drain()
     }
   }
