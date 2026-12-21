@@ -11,13 +11,25 @@ def digest(data):
 def get(name, url, checksum):
     path = Path(".cache") / name
     path.parent.mkdir(exist_ok=True)
-    if not path.exists() or digest(path.read_bytes()) != checksum:
-        subprocess.run(
-            ["curl", "--retry", "3", "-fsSL", url, "-o", str(path)], check=True
-        )
-    if digest(path.read_bytes()) != checksum:
+    if path.exists() and digest(path.read_bytes()) == checksum:
+        return path
+    partial = path.with_suffix(path.suffix + ".part")
+    try:
+        for attempt in range(3):
+            try:
+                subprocess.run(
+                    ["curl", "--retry", "3", "--retry-all-errors", "--connect-timeout", "20",
+                     "--max-time", "180", "-fsSL", url, "-o", str(partial)], check=True
+                )
+                if digest(partial.read_bytes()) == checksum:
+                    partial.replace(path)
+                    return path
+            except (OSError, subprocess.CalledProcessError):
+                if attempt == 2:
+                    raise
         raise ValueError(name + " failed verification")
-    return path
+    finally:
+        partial.unlink(missing_ok=True)
 
 
 out = Path("dist")

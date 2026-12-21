@@ -6,13 +6,11 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-concurrency:
-  group: assistance-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
   verify:
+    name: Verify application
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,30 +21,72 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: |
+          cache: pip
+      - name: Check JavaScript syntax
+        run: |
+          set -euo pipefail
+          for file in site/*.js; do node --check "$file"; done
+      - name: Run unit and command regression tests
+        run: node --test tests/session.test.mjs
+      - name: Restore verified model downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cache/lib.tgz
+            .cache/model.zip
+            .cache/india.zip
+            .cache/uuid.tgz
+            .cache/test.wav
+          key: assistance-inputs-v1-${{ hashFiles('build.py', 'tests/fetch.py') }}
+      - name: Install pinned test dependencies
+        run: |
           python -m pip install -r requirements.txt
           python -m playwright install --with-deps chromium --only-shell
-      - run: |
-          for file in site/*.js; do node --check "$file"; done
-          node --test tests/session.test.mjs
+      - name: Build and validate GitHub Pages assets
+        run: |
           python build.py
           python -m json.tool dist/manifest.webmanifest >/dev/null
           node --check dist/speech-worker.js
-          python -u tests/browser.py
-      - uses: actions/upload-pages-artifact@v3
-        if: github.event_name != 'pull_request'
+      - name: Test no-training browser speech and NLP
+        run: python -u tests/native_browser.py
+      - name: Test offline microphone, bulb and dictation audio
+        run: python -u tests/browser.py
+      - name: Upload verified site
+        uses: actions/upload-pages-artifact@v3
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
           path: dist
   publish:
+    name: Publish verified main revision
     needs: verify
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     permissions:
+      contents: read
       pages: write
       id-token: write
+    # Only publishing is serialized; never cancel a running verification or deployment.
+    concurrency:
+      group: assistance-pages-production
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
+      - name: Prevent superseded revisions from overwriting production
+        id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          head="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          if [ "$head" = "$GITHUB_SHA" ]; then
+            echo 'deploy=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'deploy=false' >> "$GITHUB_OUTPUT"
+            echo "Superseded revision $GITHUB_SHA; current main is $head. Verified, no deployment needed." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - id: deploy
+        if: steps.head.outputs.deploy == 'true'
         uses: actions/deploy-pages@v4

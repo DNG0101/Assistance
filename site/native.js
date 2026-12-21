@@ -37,7 +37,7 @@ export function browserRecognizer(scope = globalThis) {
 // Like JSVoice/annyang, use final results only, restart cleanly after service
 // endpoints, and keep permission failures separate from transient failures.
 export function startBrowserSpeech({Ctor,lang,local=false,onText,onState,onFailure,
-  schedule=(fn,ms)=>setTimeout(fn,ms),cancel=id=>clearTimeout(id)}) {
+  schedule=(fn,ms)=>setTimeout(fn,ms),cancel=id=>clearTimeout(id),startupMs=30000}) {
   const r = new Ctor()
   if (local && !('processLocally' in r)) throw Error('On-device recognition unavailable')
   if (local) r.processLocally = true
@@ -45,11 +45,17 @@ export function startBrowserSpeech({Ctor,lang,local=false,onText,onState,onFailu
   r.continuous=true
   r.interimResults=true
   r.maxAlternatives=3
-  let closed=false,timer=null,retries=0,startedAt=0,failed=false
+  let closed=false,timer=null,watchdog=null,retries=0,startedAt=0,failed=false
+  const completed=new Set()
+  const clearStartup=()=>{
+    if(watchdog!==null) cancel(watchdog)
+    watchdog=null
+  }
   const stop=()=>{
     if (closed) return
     closed=true
     if (timer!==null) cancel(timer)
+    clearStartup()
     r.onstart=r.onend=r.onerror=r.onresult=r.onspeechstart=r.onspeechend=null
     try {r.abort()} catch {}
   }
@@ -61,9 +67,14 @@ export function startBrowserSpeech({Ctor,lang,local=false,onText,onState,onFailu
   }
   const begin=()=>{
     if(closed) return
+    timer=null
+    startedAt=0
+    completed.clear()
+    clearStartup()
+    watchdog=schedule(()=>fail('startup-timeout'),startupMs)
     try {r.start()} catch(e) {fail(e.name||'start-failed')}
   }
-  r.onstart=()=>{if(!closed){startedAt=Date.now();onState('listening')}}
+  r.onstart=()=>{if(!closed){clearStartup();startedAt=Date.now();onState('listening')}}
   r.onspeechstart=()=>{if(!closed)onState('hearing')}
   r.onspeechend=()=>{if(!closed)onState('processing')}
   r.onresult=e=>{
@@ -71,7 +82,8 @@ export function startBrowserSpeech({Ctor,lang,local=false,onText,onState,onFailu
     for(let i=e.resultIndex??0;i<e.results.length;i++){
       const item=e.results[i]
       if (!item?.length) continue
-      if (item.isFinal) retries=0
+      if(completed.has(i)) continue
+      if (item.isFinal) {completed.add(i);retries=0}
       onText(item[0].transcript,!!item.isFinal,item[0].confidence,
         Array.from(item,a=>({text:a.transcript,confidence:a.confidence})))
       if(closed)break
@@ -83,8 +95,9 @@ export function startBrowserSpeech({Ctor,lang,local=false,onText,onState,onFailu
     fail(e.error||'unknown')
   }
   r.onend=()=>{
-    if(closed)return
-    if (Date.now()-startedAt>15000) retries=0
+    if(closed||timer!==null)return
+    clearStartup()
+    if (startedAt && Date.now()-startedAt>15000) retries=0
     if(++retries>5)return fail('restart-limit')
     onState('reconnecting')
     timer=schedule(begin,Math.min(2000,250*retries))

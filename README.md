@@ -255,3 +255,17 @@ remains optional. JSVoice and annyang informed the native lifecycle and command
 routing; the implementation is an independent adapter, not either npm library.
 The native API mock in browser tests verifies the complete result-to-bulb
 path, but cannot guarantee the browser vendor's live speech service accuracy.
+
+
+### CI reliability and production deployment
+
+Every push and pull request runs independent verification. Older tests are
+not interrupted by newer commits. Unit tests, verified asset construction,
+mocked native Web Speech integration and real PCM offline browser tests are
+separate named steps for precise diagnosis. Pinned model downloads are cached
+and SHA-256 checked; invalid or partial files are replaced. Production Pages
+deployments alone are serialized, with a current-main check before publishing
+to prevent a stale rerun overwriting the website. GitHub's concurrency queue
+may replace a waiting deployment with a newer one; historical cancelled runs
+remain in Actions history. No failed tests are ignored. No remote speech
+service is required for automated native API tests.

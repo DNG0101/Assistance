@@ -5,7 +5,9 @@ import hashlib, subprocess
 def recording():
     path = Path(".cache/test.wav")
     expected = "dcfea5712c43a43ba7ae8083afb39d36993e5a69c46e88b68aaa72b65cb615bb"
-    if not path.exists():
+    path.parent.mkdir(exist_ok=True)
+    if not path.exists() or hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+        path.unlink(missing_ok=True)
         subprocess.run(
             [
                 "curl",

@@ -554,3 +554,34 @@ test('browser adapter uses final flag and cancels restart when stopped',()=>{
   assert.equal(cancelled,true)
   assert.equal(instance.onresult,null)
 })
+
+
+test('native speech startup timeout aborts silent service and reports fallback',()=>{
+  let instance, failure, next=0
+  const tasks=new Map()
+  class Silent {
+    constructor(){instance=this}
+    start(){}
+    abort(){this.aborted=true}
+  }
+  startBrowserSpeech({Ctor:Silent,lang:'en-IN',onText:()=>{},onState:()=>{},
+    onFailure:code=>failure=code,startupMs:100,
+    schedule:(fn,ms)=>{assert.equal(ms,100);tasks.set(++next,fn);return next},
+    cancel:id=>tasks.delete(id)})
+  tasks.get(1)()
+  assert.equal(failure,'startup-timeout')
+  assert.equal(instance.aborted,true)
+  assert.equal(tasks.size,0)
+})
+test('duplicate native finals cannot repeat a voice action',()=>{
+  let instance,seen=0
+  class Fake {constructor(){instance=this}start(){this.onstart()}abort(){}}
+  const stop=startBrowserSpeech({Ctor:Fake,lang:'en-IN',onText:()=>seen++,onState:()=>{},onFailure:()=>assert.fail('failure')})
+  const result=[{transcript:'toggle bulb',confidence:1}]
+  result.isFinal=true
+  const event={resultIndex:0,results:[result]}
+  instance.onresult(event)
+  instance.onresult(event)
+  assert.equal(seen,1)
+  stop()
+})
