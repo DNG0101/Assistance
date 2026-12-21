@@ -1,4 +1,4 @@
-import { voiced, PhraseDetector } from './acoustic.js'
+import { SpeechLevel, PhraseDetector } from './acoustic.js'
 import { normalize, intent, nearWake, wakePrefix } from './session.js'
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -92,11 +92,12 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
   )
   const detector = new PhraseDetector()
   run.resetDetector = () => detector.reset()
+  const wakeNames = [normalize(run.name), normalize(run.alias)].filter(Boolean).map(n => n.split(' '))
   const pending = []
   const ratio = run.pitch ? 1600 / 1455 : 1
   let grammarFrames = 0
-  let floor = 0.001,
-    frames = 0,
+  const level = new SpeechLevel()
+  let frames = 0,
     processed = 0,
     hints = [],
     sent = 0,
@@ -156,10 +157,13 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
         return
       pending.shift()
       const nearby = hints.filter(
-        (w) => w.end > words[0].start - 0.1 && w.start < end + 0.1,
+        (w) => w.end > words[0].start - 1.5 && w.start < end + 0.1,
       )
       hints = hints.filter((w) => w.start >= end + 0.1)
-      onFinal(timed(words), timed(nearby))
+      const original = timed(words)
+      const paired = timed(nearby)
+      const restored = recoverWake(original, paired, wakeNames)
+      onFinal(restored, paired.filter(w => w.end > restored[0].start - 0.1))
       while (segments.length > 1 && segments[1].at <= end) segments.shift()
     }
   }
@@ -197,13 +201,7 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
         return input[k] + (input[Math.min(k + 1, input.length - 1)] - input[k]) * (x - k)
       })
     }
-    let energy = 0
-    for (const v of data) energy += v * v
-    const rms = Math.sqrt(energy / data.length)
-    floor = Math.min(0.008, floor + (rms - floor) * (rms < floor ? 0.1 : 0.003))
-    const speech = rms > 0.00035 && voiced(data)
-    const above =
-      rms > Math.max(0.00045, floor * 1.55) || (speech && rms > Math.max(0.00035, floor * 0.95))
+    const { rms, floor, speech, above, gain } = level.process(data)
     if (run.learning || run.profile?.length || run.controls) {
       const phrase = detector.add(data, frames / 10, above, speech)
       if (phrase && phrase.start >= run.cutoff) run.onPhrase(phrase)
@@ -212,6 +210,7 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
       rms,
       floor,
       speech,
+      gain,
       lag: Math.max(0, sent - processed) / 10,
     })
     // Enrollment needs the local acoustic detector only. Finish flushing
@@ -309,6 +308,20 @@ export function reconcile(words, hints, name = '', alias = '') {
       }
     }
   }
+  const turnVariant = /^(third|term|turned|torn|tern)$/
+  // A single wake name may be decoded as "Alex the". Only merge
+  // an aligned filler when the direction and appliance also agree.
+  const wake = hints[offset]
+  if (wake && wake.conf >= 0.9 && prefixes.some(p => p.length === 1 && p[0] === wake.word) &&
+      nearWake(supported[offset]?.word, wake.word) &&
+      /^(a|the|uh)$/.test(supported[offset + 1]?.word) &&
+      Math.abs(supported[offset + 1].end - wake.end) < 0.12 &&
+      Math.abs(supported[offset].start - wake.start) < 0.14 &&
+      intent(phrase(hints.slice(offset + 1))) !== null &&
+      (phrase(supported.slice(offset + 2)) === phrase(hints.slice(offset + 1)) ||
+        (hints[offset + 1].word === 'turn' && turnVariant.test(supported[offset + 2]?.word) &&
+          phrase(supported.slice(offset + 3)) === phrase(hints.slice(offset + 2)))))
+    supported.splice(offset, 2, wake)
   const n = wakePrefix(supported, prefixes)
   const body = supported.slice(n)
   const hintBody = hints.filter(
@@ -324,6 +337,12 @@ export function reconcile(words, hints, name = '', alias = '') {
   if (!aligned) return supported
   if (intent(text) !== null) return supported
   if (hintBody.some((h) => h.conf < 0.78)) return supported
+  // Repair only a misheard verb. Preserve the spoken direction and noun.
+  if (intent(candidate) !== null && body.length >= 3 && body.length === hintBody.length &&
+      hintBody[0].word === 'turn' && turnVariant.test(body[0].word) &&
+      body.every((w,i) => (!i || w.word === hintBody[i].word) &&
+        Math.abs(w.end - hintBody[i].end) <= 0.16 && hintBody[i].conf >= 0.9))
+    return [...supported.slice(0,n), ...hintBody]
   // Recover a complete, closely aligned short command. Never infer
   // polarity from a bare noun or change a spoken on into off.
   if (intent(candidate) !== null && hintBody.length === 2 && body.length <= 2) {
@@ -369,4 +388,25 @@ export function reconcile(words, hints, name = '', alias = '') {
   )
     return [...supported.slice(0, n), ...hintBody]
   return supported
+}
+
+// Restore an omitted name only when the constrained decoder heard a
+// distinct, preceding wake phrase and both paths agree on the entire body.
+export function recoverWake(words, hints, names) {
+  if (!words.length || !hints.length || wakePrefix(words, names)) return words
+  const n = wakePrefix(hints, names)
+  if (!n || hints.length !== n + words.length || words.length < 2) return words
+  const prefix = hints.slice(0,n)
+  const gap = words[0].start - prefix.at(-1).end
+  if (gap < -0.09 || gap > 0.35 || prefix.some(w => w.conf < 0.9)) return words
+  const wake = phrase(prefix)
+  if (!names.some(parts => [parts.join(' '), 'hey ' + parts.join(' ')].includes(wake)))
+    return words
+  if (intent(phrase(words)) === null && phrase(words) !== 'how are you') return words
+  const same = words.every((w,i) => {
+    const peer = hints[i+n]
+    return w.word === peer.word && peer.conf >= 0.85 &&
+      Math.abs(peer.start - w.start) <= 0.15 && Math.abs(peer.end - w.end) <= 0.15
+  })
+  return same ? [...prefix, ...words] : words
 }

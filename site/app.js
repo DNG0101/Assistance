@@ -239,7 +239,7 @@ function listen(run, fail) {
           db(info.rms) +
           ' dBFS · Estimated floor ' +
           db(info.floor) +
-          ' dBFS · Queue ' +
+          ' dBFS · Gain ' + info.gain.toFixed(1) + '× · Queue ' +
           info.lag.toFixed(1) +
           ' s'
       }

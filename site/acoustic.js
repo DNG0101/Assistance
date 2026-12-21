@@ -138,3 +138,43 @@ export function classify(controls, sample) {
   if (Math.min(on, off) > 0.34 || Math.abs(on - off) < 0.055) return null
   return on < off
 }
+
+// Analyze unamplified 100 ms packets. A rolling lower percentile tracks
+// steady room noise without learning every spoken syllable as background.
+export class SpeechLevel {
+  constructor() {
+    this.history = []
+    this.gain = 1
+    this.hold = 0
+  }
+  process(data) {
+    let sum = 0, peak = 0
+    for (const x of data) {
+      sum += x*x
+      peak = Math.max(peak, Math.abs(x))
+    }
+    const rms = Math.sqrt(sum / data.length)
+    const sorted = this.history.slice().sort((a, b) => a-b)
+    const floor = Math.max(0.000015, sorted[Math.floor(sorted.length * 0.15)] ?? 0.00004)
+    this.history.push(rms)
+    if (this.history.length > 40) this.history.shift()
+
+    const speech = rms > 0.000065 && voiced(data)
+    const above = (speech && rms > Math.max(0.000065, floor * 1.28)) ||
+      rms > Math.max(0.00035, floor * 1.85)
+    // Hold gain across low-energy consonants. Never boost a sustained
+    // bed of noise or apply extra gain to an already loud input.
+    if (above && speech) this.hold = 5
+    const boost = this.hold > 0 && rms > floor * 1.12
+    const target = boost ? Math.min(32, Math.max(1, 0.014 / Math.max(rms, 0.00001))) : 1
+    if (this.hold) this.hold--
+    const limit = Math.max(1, 0.9 / (peak || 1))
+    const previous = Math.min(this.gain, limit)
+    this.gain = Math.min(target, limit)
+    if (this.gain !== 1 || previous !== 1) {
+      for (let i = 0; i < data.length; i++)
+        data[i] *= previous + (this.gain - previous) * Math.min(1, i / 160)
+    }
+    return { rms, floor, speech, above, gain: this.gain }
+  }
+}

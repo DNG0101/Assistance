@@ -103,3 +103,9 @@ The expanded suite includes deterministic tests and Chromium checks for micropho
 ### Wake sensitivity update
 
 Wake and explicit command confidence thresholds are 0.50. Guarded edit similarity accepts some 50% near names; exact names and approved aliases take precedence. Split spellings such as `a lexa` can be joined when their tokens are contiguous. Partial wake candidates give provisional feedback without acting. The capture gate preserves more pre-roll and trailing audio, and accepts weaker voiced speech relative to its adaptive floor. A 10-second gap within a delayed decoder result still requires a new wake word. These heuristics do not imply 50% acoustic accuracy or Alexa-equivalent performance. Browser and human microphone testing remain necessary.
+
+### Quiet speech and noisy commands
+
+The microphone panel displays the raw input level, estimated noise floor and extra digital gain. The gain is automatic, limited to 32× and reduced for peaks. It can help a quiet microphone when the voice is distinguishable from room noise. It cannot separate nearby speakers or reconstruct audio the microphone did not capture.
+
+The two local decoders compare word timestamps before restoring an omitted wake name or repairing a split name and a misheard command verb. If “bulb on” is unclear, say “Alexa, turn on the light” and pause. Use **Teach my voice** and the bulb training controls in your usual listening position.

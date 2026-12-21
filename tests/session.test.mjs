@@ -366,3 +366,55 @@ test('training retains the first packet and all 125 features at the maximum dura
   assert.equal(phrase.start, 2.3)
   assert.equal(phrase.sample.length, 125)
 })
+
+import { recoverWake } from '../site/engine.js'
+import { SpeechLevel } from '../site/acoustic.js'
+
+test('recover a dropped wake only with aligned, complete evidence', () => {
+  const names = [['alexa']]
+  for (const text of ['alexa how are you', 'alexa turn on the light', 'alexa bulb off']) {
+    const hints = timed(text), body = hints.slice(1)
+    assert.deepEqual(recoverWake(body, hints, names), hints)
+    assert.equal(recoverWake(body, timed(text, 0.6), names), body)
+    assert.equal(recoverWake(body, hints, [['lucy']]), body)
+    const delayed = body.map(w => ({...w,start:w.start+10,end:w.end+10}))
+    assert.equal(recoverWake(delayed, hints, names), delayed)
+  }
+  const words = timed('alexa bulb on').slice(1)
+  assert.equal(recoverWake(words, timed('alexa bulb off'), names), words)
+  assert.equal(recoverWake(words, timed('alexa do not turn on the light'), names), words)
+})
+
+test('quiet voiced input gains headroom, with a peak ceiling and no idle boost', () => {
+  const level = new SpeechLevel()
+  const signal = amplitude => Float32Array.from({length:1600}, (_,i) =>
+    amplitude * Math.sin(2 * Math.PI * 180 * i / 16000))
+  for(let i=0;i<10;i++) assert.equal(level.process(signal(0)).gain,1)
+  const quiet = signal(0.0002)
+  const result = level.process(quiet)
+  assert.ok(result.above && result.gain > 1 && result.gain <= 32)
+  const loud = signal(0.94)
+  level.process(loud)
+  assert.ok(Math.max(...loud) <= 0.95)
+  for(let i=0;i<60;i++) level.process(signal(0.005))
+  const fan = level.process(signal(0.005))
+  assert.equal(fan.above,false)
+  assert.equal(fan.gain,1)
+})
+
+test('aligned command grammar repairs a split name and a confused verb, preserving polarity', () => {
+  const hints = timed('alexa turn off the light')
+  const split = [
+    {...hints[0], word: 'alex', end: 0.24},
+    {...hints[0], word: 'the', start: 0.24},
+    ...hints.slice(1),
+  ]
+  assert.deepEqual(reconcile(split, hints, 'Alexa'), hints)
+  const both = split.map(w => w.word === 'turn' ? {...w, word:'third'} : w)
+  assert.deepEqual(reconcile(both, hints, 'Alexa'), hints)
+  const verb = timed('alexa third off the light')
+  assert.deepEqual(reconcile(verb, hints, 'Alexa'), hints)
+  assert.deepEqual(reconcile(verb, timed('alexa turn on the light'), 'Alexa'), verb)
+  const negative = timed('alexa never off the light')
+  assert.deepEqual(reconcile(negative, hints, 'Alexa'), negative)
+})
