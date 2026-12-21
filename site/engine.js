@@ -43,12 +43,19 @@ function loadScript() {
       const script = document.createElement('script')
       script.integrity = 'sha256-ENGINE_HASH'
       script.src = 'vosk.js'
-      script.onload = resolve
-      script.onerror = () => {
+      const failed = () => {
+        clearTimeout(timeout)
+        script.onload = script.onerror = null
         library = null
         script.remove()
-        reject(Error())
+        reject(Error('Speech engine script failed to load'))
       }
+      const timeout = setTimeout(failed, 30000)
+      script.onload = () => {
+        clearTimeout(timeout)
+        resolve()
+      }
+      script.onerror = failed
       document.head.append(script)
     })
   return library
@@ -136,7 +143,7 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
   const verifier = new model.KaldiRecognizer(
     rate,
     JSON.stringify([
-      ...wakeNames.map((n) => n.join(' ')),
+      ...wakeNames.flatMap((n) => [n.join(' '), 'hey ' + n.join(' ')]),
       ...commandPhrases,
       '[unk]',
     ]),
@@ -210,7 +217,7 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
   // is guaranteed to finalize first or to use identical phrase boundaries.
   function drain() {
     // On an empty final, require three time-aligned complete commands.
-    // Never synthesize a wake, edit or dictation from constrained votes.
+    // Never synthesize edits or dictation from constrained votes.
     if (
       !pending.length &&
       emptyUntil >= 0 &&
@@ -220,11 +227,30 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
       emptyUntil = -1
       const windowFor = (seq) =>
         seq.filter((w) => w.end > end - 2.6 && w.start <= end)
+      const primaryHints = windowFor(hints)
+      const verifierHints = windowFor(checks)
       const agreed = shortConsensus(
-        windowFor(hints),
-        windowFor(checks),
+        primaryHints,
+        verifierHints,
         windowFor(shortWords),
       )
+      // If the general decoder produced no words, an exact isolated wake
+      // may still be recovered from two time-aligned grammar passes.
+      // This opens listening only; it cannot execute an appliance command.
+      const wake = !agreed && consensusWake(primaryHints, verifierHints, wakeNames)
+      if (
+        wake &&
+        run.session &&
+        !run.session.remaining(clock(wake[0].start)) &&
+        !run.learning && !run.training && !run.reading && !run.muted &&
+        !run.abort.signal.aborted
+      ) {
+        const words = timed(wake)
+        onFinal(words, words, words, [], true)
+        hints = hints.filter((w) => w.start > end)
+        checks = checks.filter((w) => w.start > end)
+        shortWords = shortWords.filter((w) => w.start > end)
+      }
       if (
         agreed &&
         run.pitch &&
@@ -415,6 +441,37 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
       segments.shift()
   }
   capture.onprocessorerror = fail
+}
+
+// Wake-only recovery: two independent decoder configurations must agree on
+// the entire isolated name, not just a substring or a command prefix.
+// A constrained decoder can hallucinate words, so keep this stricter than
+// ordinary full-transcript recognition. Never recover an action here.
+export function consensusWake(first, second, names) {
+  if (!first?.length || !second?.length) return null
+  const valid = (words) =>
+    words.every((w, i) =>
+      Number.isFinite(w.conf) && w.conf >= 0.8 &&
+      Number.isFinite(w.start) && Number.isFinite(w.end) &&
+      w.end > w.start &&
+      (!i || (w.start >= words[i - 1].start &&
+        w.start - words[i - 1].end <= 0.35)))
+  if (!valid(first) || !valid(second)) return null
+  const canonical = (words) => {
+    const text = words.map((w) => w.word).join(' ')
+    const targets = names.map((n) => n.join(' ')).filter(
+      (n) => n.replace(/ /g, '').length >= 4,
+    )
+    return targets.find((n) => n === text) ??
+      targets.find((n) => 'hey ' + n === text)
+  }
+  const a = canonical(first), b = canonical(second)
+  if (!a || a !== b) return null
+  if (Math.abs(first[0].start - second[0].start) > 0.25 ||
+      Math.abs(first.at(-1).end - second.at(-1).end) > 0.25 ||
+      first.at(-1).end - first[0].start > 2.5 ||
+      second.at(-1).end - second[0].start > 2.5) return null
+  return first
 }
 
 export function grammar(name, alias = '') {

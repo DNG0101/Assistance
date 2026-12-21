@@ -436,3 +436,36 @@ test('quiet speech at startup is not treated as room noise', () => {
   }
 })
 import './commands.mjs'
+
+
+import { consensusWake } from '../site/engine.js'
+
+test('empty general transcript can recover only an isolated agreed wake', () => {
+  const names = [['alexa'], ['jarvis'], ['hey', 'friday']]
+  const wake = timed('alexa', 0.9)
+  assert.equal(consensusWake(wake, timed('alexa', 0.85), names), wake)
+  const jarvis = timed('hey jarvis', 0.9)
+  assert.equal(consensusWake(jarvis, timed('hey jarvis', 0.9), names), jarvis)
+  for (const text of ['alexander', 'alexa bulb on', 'not alexa', 'alexa hello', '[unk] alexa'])
+    assert.equal(consensusWake(timed(text), timed(text), names), null)
+  assert.equal(consensusWake(wake, timed('jarvis'), names), null)
+  assert.equal(consensusWake(wake, timed('alexa', 0.79), names), null)
+  assert.equal(consensusWake(wake, wake.map(w => ({...w, start: w.start + 0.4, end: w.end + 0.4})), names), null)
+  assert.equal(consensusWake(wake, [], names), null)
+  assert.equal(consensusWake(timed('max'), timed('max'), [['max']]), null)
+  assert.equal(consensusWake(wake, [{...wake[0], conf: NaN}], names), null)
+})
+
+test('recovered isolated wake opens session without executing an action', () => {
+  const {s, power, notes} = harness()
+  const words = timed('alexa', 0.9)
+  s.final(consensusWake(words, words, [['alexa']]), {verifiedOnly: true})
+  assert.equal(s.state, 'ACTIVE_LISTENING')
+  assert.equal(power(), false)
+  assert.deepEqual(notes, [])
+})
+
+test('consensus preserves a name that literally begins with hey', () => {
+  const words = timed('hey friday', 0.9)
+  assert.equal(consensusWake(words, words, [['hey', 'friday']]), words)
+})

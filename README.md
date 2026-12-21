@@ -157,3 +157,31 @@ Run the build and browser commands above. The workflow requires both the Node su
 The browser suite also runs tests/replay.py. It renders eighteen synthetic phrases across Alexa and Raju into 16 kHz packets at the capture boundary, waits for all decoder messages and checks both the lamp and the actual text box after each phrase. The earlier live Web Audio test still covers the worklet. All decoders share one Vosk model and can make correlated mistakes. Short-command recovery discards weak auxiliary directions below 0.50 and checks timing and agreement between recognizers. The mean word score describes the chosen words only.
 
 For a real-room check, use fresh speech after training. Repeat each command in quiet, with a fan, and with nearby talking at multiple distances. Record missed wakes, wrong actions, literal-text errors, false wakes per idle hour and the delay to the visible result separately. Compare both English models. Avoid sharing other people's voices without consent.
+
+
+### Wake-only recovery and upstream design references
+
+The four local Vosk passes remain the production recognizers. When the full
+decoder returns an empty final, two time-aligned constrained passes can now
+recover an exact isolated wake name of at least four letters (both must score
+at least 0.8). A recovered wake never executes a command. The existing 0.5
+threshold for normal recognized words and the command conflict checks are
+unchanged. Very short or out-of-vocabulary names should use voice enrollment.
+
+Design references reviewed:
+- [JSVoice](https://github.com/VoiceUI-js/JSVoice): distinguish provisional
+  speech feedback from finalized intent and keep a clear listening state.
+- [Whisper Web](https://github.com/xenova/whisper-web): local browser inference
+  and asynchronous processing; a separate neural ASR model is not bundled.
+- [TensorFlow.js Speech Commands](https://github.com/tensorflow/tfjs-models/tree/master/speech-commands):
+  small-vocabulary recognition, personalized enrollment and rejection of unknown speech.
+- [Sherpa-ONNX](https://github.com/k2-fsa/sherpa-onnx): separate keyword
+  detection, voice activity and streaming recognition.
+- [whisper.cpp](https://github.com/ggml-org/whisper.cpp): offline inference
+  and resource-conscious deployment.
+
+These are architectural references, not additional runtime dependencies.
+No microphone audio is sent to an external service by this change. Actual
+wake accuracy and false activation rates require real microphone recordings
+across voices, environments and devices; synthetic regression tests are not
+an accuracy guarantee.
