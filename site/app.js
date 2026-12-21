@@ -2,7 +2,7 @@ import { Notes, colors } from './actions.js'
 import { distance, matches, classify, validProfile } from './acoustic.js'
 import { config } from './config.js'
 import { cleanName, normalize, Session, wakePrefix } from './session.js'
-import { load, connect, reconcile, blocked } from './engine.js'
+import { load, connect, reconcile, actionConflict, blocked } from './engine.js'
 
 const $ = (id) => document.getElementById(id)
 const key = 'assistance:' + location.pathname.replace(/index\.html$/, '')
@@ -61,12 +61,18 @@ function show(state, detail = '') {
   document.body.dataset.state = state
   $('status').textContent =
     state === 'STANDBY'
-      ? 'Waiting for “' + name + '”'
+      ? $('patternOnly').checked
+        ? 'Say “' + name + '” alone'
+        : 'Waiting for “' + name + '”'
       : labels[state] || 'Listening'
   $('help').textContent =
     detail ||
     {
-      STANDBY: 'Try “' + name + ', turn on the light”',
+      STANDBY: $('patternOnly').checked
+        ? 'Pause until Listening appears.'
+        : $('literalOnly').checked
+          ? 'Text only · Say the name, then your words.'
+          : 'Try “' + name + ', turn on the light”',
       MICROPHONE_DISABLED: 'Tap the microphone to begin.',
       MODEL_LOADING: 'Keep this tab open. Tap the microphone to stop.',
       PERMISSION_REQUIRED: 'Use your browser’s permission prompt.',
@@ -82,6 +88,8 @@ function setup(edit = false) {
   $('pitch').checked = pitch
   $('forgetBulb').hidden = !controls
   $('forgetVoice').hidden = !profile.length
+  $('patternOnly').disabled = !profile.length
+  if (!profile.length) $('patternOnly').checked = false
   $('title').textContent = name
   $('invalid').textContent = ''
   show($('setup').hidden ? 'MICROPHONE_DISABLED' : 'SETUP_REQUIRED')
@@ -302,7 +310,7 @@ function listen(run, fail) {
   $('test').hidden = $('teach').hidden = false
   $('teachBulb').hidden = false
   run.onPhrase = ({ sample, start, end }) => {
-    if (current !== run || start < run.cutoff) return
+    if (current !== run || run.muted || start < run.cutoff) return
     if (run.learning) {
       const limit = run.bulbTraining ? 6 : 3
       if (run.patterns.length >= limit) return
@@ -364,8 +372,9 @@ function listen(run, fail) {
       $('level').value = level
       if ($('audio').open && Math.round(now * 10) % 3 === 0) {
         const db = (x) => Math.round(20 * Math.log10(Math.max(1e-5, x)))
-        const status =
-          info.lag > 2
+        const status = info.clipping
+          ? 'Input clipping · move farther from the microphone'
+          : info.lag > 2
             ? 'Processing is behind'
             : info.rms < 0.0001
               ? 'Very low input'
@@ -407,12 +416,19 @@ function listen(run, fail) {
       )
         show('ACTIVE_LISTENING')
     },
-    (words, hints, check, original) => {
-      if (current !== run || run.reading || words[0].start < run.cutoff) return
+    (words, hints, check, original, recovered) => {
+      if (
+        current !== run ||
+        run.muted ||
+        run.reading ||
+        words[0].start < run.cutoff
+      )
+        return
       run.pending = 0
       run.partial = ''
       if (run.learning) return
-      if (run.training) return training(run, words)
+      if (run.training)
+        return original.length ? training(run, words) : undefined
       if (
         run.acousticEnd &&
         words[0].start < run.acousticEnd &&
@@ -423,6 +439,7 @@ function listen(run, fail) {
       // A repaired two-word command without any original control words
       // needs a second agreeing pass or a saved personal pattern.
       if (
+        !recovered &&
         !original.some((w) => /^(bulb|lights?|on|off)$/.test(w.word)) &&
         joined.some((w) => /^(on|off)$/.test(w.word))
       ) {
@@ -457,12 +474,15 @@ function listen(run, fail) {
       const conflict =
         blocked(words, hints) ||
         blocked(original, hints) ||
-        (check.some((w) => /^(bulb|lights?)$/.test(w.word)) &&
-          check.every((w) => w.conf >= 0.8) &&
-          blocked(joined, check))
+        blocked(joined, check) ||
+        blocked(original, check) ||
+        actionConflict(joined, check, run.session.names) ||
+        actionConflict(joined, original, run.session.names)
       const outcome = run.session.final(joined, {
         verifiedOnly: true,
         blocked: conflict,
+        patternOnly: $('patternOnly').checked,
+        literalOnly: $('literalOnly').checked,
         uncertain:
           (uncertain &&
             hints.length <= 7 &&
@@ -524,7 +544,8 @@ function listen(run, fail) {
           format(hints) +
           '” · Second pass “' +
           format(check) +
-          '” · Score ' +
+          (recovered ? '” · Short command “' + format(joined) + '”' : '”') +
+          ' · Mean word confidence ' +
           score +
           '% · ' +
           (outcome || 'Ignored')
@@ -642,7 +663,21 @@ async function start() {
     run.stream = stream
     run.input = stream.getAudioTracks()[0].label || 'Microphone'
     refreshInputs()
-    stream.getAudioTracks()[0].onended = () =>
+    const track = stream.getAudioTracks()[0]
+    track.onmute = () => {
+      if (current !== run) return
+      run.muted = true
+      $('help').textContent = 'Input muted. Waiting for the microphone.'
+    }
+    track.onunmute = () => {
+      if (current !== run || !run.muted) return
+      run.muted = false
+      run.cutoff = run.now || 0
+      run.resetDetector?.()
+      run.session = session(run)
+      show('STANDBY')
+    }
+    track.onended = () =>
       fail('Microphone disconnected. Reconnect and tap to restart.')
     run.ctx.onstatechange = () => {
       if (
@@ -713,6 +748,7 @@ $('reset').onclick = () => {
   controls = null
   accent = 'english'
   pitch = true
+  $('literalOnly').checked = false
   $('device').value = ''
   save()
   setup()
@@ -728,6 +764,14 @@ $('copy').onclick = async () => {
   }
   setTimeout(() => ($('copy').textContent = 'Copy'), 1400)
 }
+for (const id of ['literalOnly', 'patternOnly'])
+  $(id).onchange = () => {
+    clearSnapshot = null
+    if (!current?.session) return
+    current.cutoff = current.now
+    current.session = session(current)
+    current.resetDetector()
+  }
 $('teach').onclick = () => beginTraining(true)
 $('test').onclick = () => beginTraining(false)
 $('teachBulb').onclick = () => beginTraining(true, true)
@@ -799,6 +843,7 @@ $('storeVoice').onclick = () => {
   ) {
     profile = current.profile = current.patterns
     save()
+    $('patternOnly').disabled = false
     $('forgetVoice').hidden = false
     $('finish').click()
   }
@@ -816,6 +861,8 @@ $('forgetVoice').onclick = () => {
   profile = []
   if (current) current.profile = profile
   save()
+  $('patternOnly').disabled = true
+  $('patternOnly').checked = false
   $('forgetVoice').hidden = true
 }
 async function refreshInputs() {

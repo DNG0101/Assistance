@@ -97,6 +97,21 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
     rate,
     JSON.stringify(grammar(run.name, run.alias)),
   )
+  // A small vocabulary preserves weak final syllables in short commands.
+  const short = new model.KaldiRecognizer(
+    rate,
+    JSON.stringify([
+      'bulb on',
+      'bulb off',
+      'light on',
+      'light off',
+      'type',
+      'do not',
+      '[unk]',
+    ]),
+  )
+  let shortFrames = 0,
+    shortWords = []
   const detector = new PhraseDetector()
   run.resetDetector = () => detector.reset()
   const wakeNames = [normalize(run.name), normalize(run.alias)]
@@ -113,7 +128,8 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
   let checks = [],
     verifiedFrames = 0
   const pending = []
-  const ratio = run.pitch ? 1600 / 1455 : 1
+  let emptyUntil = -1
+  const ratio = run.pitch ? 1600 / 1300 : 1
   let grammarFrames = 0
   const level = new SpeechLevel()
   let frames = 0,
@@ -136,7 +152,10 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
       end: clock(w.end - 0.000001) + 0.000001,
     }))
   function send(packet) {
-    if (sent - Math.min(processed, verifiedFrames, grammarFrames) > 120)
+    if (
+      sent - Math.min(processed, verifiedFrames, grammarFrames, shortFrames) >
+      120
+    )
       return fail(
         'This device cannot keep up with speech. Close other tabs and retry.',
       )
@@ -148,18 +167,25 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
     const input =
       ratio === 1
         ? packet.data
-        : Float32Array.from({ length: 1455 }, (_, i) => {
+        : Float32Array.from({ length: 1300 }, (_, i) => {
             const x = i * ratio,
               k = Math.floor(x)
             return (
               packet.data[k] + (packet.data[k + 1] - packet.data[k]) * (x - k)
             )
           })
+    short.acceptWaveformFloat(
+      Float32Array.from(
+        { length: 1350 },
+        (_, i) => packet.data[Math.floor((i * 1600) / 1350)],
+      ),
+      rate,
+    )
     commands.acceptWaveformFloat(input, rate)
     verifier.acceptWaveformFloat(packet.data, rate)
     full.acceptWaveformFloat(packet.data, rate)
   }
-  for (const r of [commands, full, verifier]) {
+  for (const r of [commands, full, verifier, short]) {
     r.setWords(true)
     r.on('error', fail)
   }
@@ -167,6 +193,34 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
   // Join by captured speech times, not callback order. Neither recognizer
   // is guaranteed to finalize first or to use identical phrase boundaries.
   function drain() {
+    // On an empty final, require three time-aligned complete commands.
+    // Never synthesize a wake, edit or dictation from constrained votes.
+    if (
+      !pending.length &&
+      emptyUntil >= 0 &&
+      Math.min(verifiedFrames, grammarFrames, shortFrames) >= emptyUntil * 10
+    ) {
+      const end = emptyUntil
+      emptyUntil = -1
+      const windowFor = (seq) =>
+        seq.filter((w) => w.end > end - 2.6 && w.start <= end)
+      const agreed = shortConsensus(
+        windowFor(hints),
+        windowFor(checks),
+        windowFor(shortWords),
+      )
+      if (
+        agreed &&
+        run.pitch &&
+        run.session?.remaining(clock(agreed[0].start))
+      ) {
+        const words = timed(agreed)
+        onFinal(words, words, words, [], true)
+        hints = hints.filter((w) => w.start > end)
+        checks = checks.filter((w) => w.start > end)
+        shortWords = shortWords.filter((w) => w.start > end)
+      }
+    }
     while (pending.length) {
       const words = pending[0]
       const end = words.at(-1).end
@@ -180,6 +234,17 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
         (checks.at(-1)?.end ?? -1) < end - 0.08
       )
         return
+      if (
+        shortFrames / 10 < end + 1.25 &&
+        (shortWords.at(-1)?.end ?? -1) < end - 0.08
+      )
+        return
+      const narrow = timed(
+        shortWords.filter(
+          (w) => w.end > words[0].start - 0.1 && w.start < end + 0.1,
+        ),
+      )
+      shortWords = shortWords.filter((w) => w.start >= end + 0.1)
       pending.shift()
       const extra = checks.filter(
         (w) => w.end > words[0].start - 0.1 && w.start < end + 0.1,
@@ -201,10 +266,44 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
         wakeNames,
         run.pitch,
       )
-      onFinal(result, candidates, check, original)
+      const credible = (seq) =>
+        seq.filter((w) => !/^(on|off)$/.test(w.word) || w.conf >= 0.6)
+      const recovered = run.pitch
+        ? recoverShort(
+            result,
+            credible(candidates),
+            credible(check),
+            narrow,
+            wakeNames,
+          )
+        : result
+      if (recovered !== result)
+        onFinal(
+          recovered,
+          credible(candidates),
+          credible(check),
+          original,
+          true,
+        )
+      else onFinal(result, candidates, check, original, false)
       while (segments.length > 1 && segments[1].at <= end) segments.shift()
     }
   }
+  short.on('partialresult', () => {
+    shortFrames++
+    drain()
+  })
+  short.on('result', (e) => {
+    shortFrames++
+    for (const w of e.result.result || [])
+      shortWords.push({
+        ...w,
+        start: (w.start * 1600) / 1350,
+        end: (w.end * 1600) / 1350,
+      })
+    shortWords = shortWords.slice(-64)
+    drain()
+  })
   verifier.on('partialresult', () => {
     verifiedFrames++
     drain()
@@ -232,7 +331,10 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
   })
   full.on('result', (e) => {
     processed++
-    if (e.result.result?.length) pending.push(e.result.result)
+    if (e.result.result?.length) {
+      emptyUntil = -1
+      pending.push(e.result.result)
+    } else emptyUntil = processed / 10
     drain()
   })
   capture.port.onmessage = ({ data }) => {
@@ -251,7 +353,7 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
         )
       })
     }
-    const { rms, floor, speech, above, gain } = level.process(data)
+    const { rms, floor, speech, above, gain, clipping } = level.process(data)
     if (!run.reading && (run.learning || run.profile?.length || run.controls)) {
       const phrase = detector.add(data, frames / 10, above, speech)
       if (phrase && phrase.start >= run.cutoff) run.onPhrase(phrase)
@@ -261,6 +363,7 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
       floor,
       speech,
       gain,
+      clipping,
       lag: Math.max(0, sent - processed) / 10,
     })
     // Enrollment needs the local acoustic detector only. Finish flushing
@@ -400,6 +503,21 @@ export function reconcile(words, hints, name = '', alias = '') {
     Math.abs(body.at(-1).end - hintBody.at(-1).end) < 0.24
   if (negative.test(text) || negative.test(candidate) || action(text))
     return supported
+  // A pause after the wake can split a question across decoder finals.
+  // Restore a question word only against two aligned surviving words.
+  if (
+    /^(how|where|what|when|why|who)$/.test(hintBody[0].word) &&
+    body.length >= 2 &&
+    hintBody.length === body.length + 1 &&
+    hintBody.every((w) => w.conf >= 0.9) &&
+    Math.abs(hintBody[0].end - body[0].start) < 0.14 &&
+    body.every(
+      (w, i) =>
+        w.word === hintBody[i + 1].word &&
+        Math.abs(w.end - hintBody[i + 1].end) < 0.12,
+    )
+  )
+    return [...supported.slice(0, n), hintBody[0], ...body]
   if (!aligned) return supported
   if (intent(text) !== null) return supported
   if (hintBody.some((h) => h.conf < 0.78)) return supported
@@ -533,6 +651,17 @@ export function verifyPhrase(words, hints, check, names, pitched) {
     return words
   const raw = phrase(body),
     target = phrase(other)
+  if (
+    /^(type|typo|write|dictate)$/.test(raw) &&
+    other[0].word === (raw === 'typo' ? 'type' : raw) &&
+    intent(phrase(other.slice(1))) !== null &&
+    other.every((w) => w.conf >= 0.92) &&
+    Math.abs(body[0].start - other[0].start) < 0.15 &&
+    Math.abs(body.at(-1).end - other.at(-1).end) < 0.36 &&
+    phrase(hints.slice(1 - other.length)) === phrase(other.slice(1)) &&
+    !blocked(hints, other)
+  )
+    return [...words.slice(0, n), ...other]
   if (
     Math.abs(body[0].start - other[0].start) >
       (action(target)?.kind === 'brightness' &&
@@ -697,4 +826,81 @@ export function verifyPhrase(words, hints, check, names, pitched) {
   )
     return words
   return replace()
+}
+
+// Recover only a short, low-confidence utterance with a verified wake,
+// aligned device evidence in both other passes and an explicit direction.
+export function recoverShort(words, hints, check, narrow, names) {
+  const n = wakePrefix(words, names, true)
+  const body = words.slice(n)
+  const tail = narrow.slice(wakePrefix(narrow, names, true))
+  if (
+    !n ||
+    (body.length !== 2 && !(body.length === 1 && body[0].conf < 0.45)) ||
+    intent(phrase(body)) !== null ||
+    action(phrase(body)) ||
+    body.some((w) => w.conf > 0.82) ||
+    tail.length !== 2 ||
+    intent(phrase(tail)) === null ||
+    !tail.every((w) => w.conf >= 0.9) ||
+    (body.length === 2 && Math.abs(tail[0].start - body[0].start) > 0.2) ||
+    Math.abs(tail[1].end - body.at(-1).end) > 0.31 ||
+    tail[1].end - tail[1].start < 0.13 ||
+    [words, hints, check].some(
+      (seq) =>
+        blocked(seq, tail) ||
+        /\b(type|write|dictate|replace|delete|clear)\b/.test(phrase(seq)),
+    )
+  )
+    return words
+  for (const seq of [hints, check]) {
+    const prefix = wakePrefix(seq, names, true)
+    const dev = seq[prefix]
+    if (
+      !prefix ||
+      dev?.word !== tail[0].word ||
+      !(dev.conf >= 0.9) ||
+      Math.abs(dev.start - tail[0].start) > 0.16 ||
+      seq
+        .slice(prefix + 1)
+        .some((w) => w.conf >= 0.8 && w.word !== tail[1].word)
+    )
+      return words
+  }
+  return [...words.slice(0, n), ...tail]
+}
+
+export function shortConsensus(first, second, third) {
+  if (first.length !== 2 || intent(phrase(first)) === null) return null
+  return [first, second, third].every(
+    (seq) =>
+      phrase(seq) === phrase(first) &&
+      seq.every(
+        (w, i) =>
+          w.conf >= 0.93 &&
+          Math.abs(w.start - first[i].start) < 0.15 &&
+          Math.abs(w.end - first[i].end) < 0.15,
+      ),
+  )
+    ? first
+    : null
+}
+
+// Compare complete actions after removing only an approved wake prefix.
+export function actionConflict(words, other, names) {
+  const parse = (seq) => {
+    const body = seq.slice(wakePrefix(seq, names, true))
+    const text = phrase(body)
+    if (/^(type|write|dictate) /.test(text)) return { kind: 'literal' }
+    const power = intent(text)
+    return power === null ? action(text) : { kind: 'power', power }
+  }
+  const a = parse(words),
+    b = parse(other)
+  return !!(
+    a &&
+    b &&
+    a.kind !== 'literal' &&
+    JSON.stringify(a) !== JSON.stringify(b)
+  )
 }

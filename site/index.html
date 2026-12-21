@@ -191,6 +191,14 @@
             Changing a setting restarts an active microphone. The Indian model
             may need a separately taught wake name.
           </p>
+          <label class="option"
+            ><input type="checkbox" id="patternOnly" disabled /> Require trained
+            wake pattern</label
+          >
+          <p>
+            Teach your voice first. Say the name alone, wait for Listening, then
+            speak. This filters wake sounds and cannot verify identity.
+          </p>
           <div id="monitor" aria-live="off">
             Start the microphone to check the signal.
           </div>
@@ -209,6 +217,10 @@
               <button id="copy">Copy</button><button id="clear">Clear</button>
             </div>
           </div>
+          <label class="option"
+            ><input type="checkbox" id="literalOnly" /> Text only · Write
+            commands as words</label
+          >
           <textarea
             id="text"
             rows="5"

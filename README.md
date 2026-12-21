@@ -8,6 +8,13 @@ A personal, English-language voice assistant for GitHub Pages. Speech processing
 4. Use **Test my wake word** and say only the name. If the engine hears the same alternative three times, you can approve it as another wake phrase. Choose a distinctive name if recognition is inconsistent. **Change name** clears an earlier alias when the name changes.
 5. Edit or copy the transcript before refreshing. A new page starts with a blank transcript, the light off and, for returning users, the microphone off until tapped.
 
+## Choosing a listening mode
+
+- Select **Text only** to dictate commands as plain text. This also disables spoken editing. Uncheck it to restore voice actions. In normal mode, say “type bulb off” to write those words once.
+- In **Microphone & audio test**, enable **Require trained wake pattern** after saving three name samples. Say your name for the assistant alone and wait for Listening. Say the command next. This mode rejects a spoken prefix alone as a way to open a session. It cannot authenticate a speaker. Both switches reset the listening window and apply to this tab until reload.
+- If the input clips, move the microphone farther away. The app resets the listening window when a muted audio track resumes. A disconnected device requires a new microphone start.
+- A conflicting edit or negative result cancels a pending clear. Confirm with a separate utterance before ten seconds pass. The transcript must still match what was visible at the prompt.
+
 ## Voice controls
 
 Say your assistant name, then an instruction. Pause between commands. You can omit the name for the next ten seconds after a recognized phrase. Use **Voice commands** under the transcript as a quick reference.
@@ -53,6 +60,8 @@ flowchart TD
   O --> L
   H --> I[Open vocabulary]
   H --> J[Lighting grammar]
+  H --> Q[Short controls]
+  Q --> K
   H --> P[Native-speed command check]
   P --> K
   I --> K[Word timing and confidence]
@@ -83,7 +92,7 @@ flowchart TD
 
 The Web Audio graph requests mono audio, echo cancellation, noise suppression and gain control. A 95 Hz high-pass filter and 7.4 kHz low-pass filter precede 100 ms transferable PCM packets. A dynamic level gate keeps up to 800 ms of pre-roll and a trailing window for endpoint detection. Volume alone cannot wake the app. Vosk performs speech endpoint detection and word scoring. Only final results change the notes or bulb. A bounded audio backlog stops the session on severe overload.
 
-One selected model runs open vocabulary recognition, a lighting grammar and a native-speed command and dictation check. All three paths receive speech during standby to preserve the beginning of a combined request. A bounded time join pairs final words regardless of callback order. Optional pitch correction maps grammar timestamps back onto the original clock. The parser considers word alignment, wake prefixes, scores, negation and contradictory on/off evidence before executing. The displayed score is a recognition heuristic, not a calibrated probability. No physical devices or generated replies.
+One selected model runs open vocabulary recognition, a lighting grammar, a short control grammar and a native-speed command and dictation check. All four paths receive speech during standby to preserve the beginning of a combined request. A bounded time join pairs final words regardless of callback order. Optional pitch correction maps grammar timestamps back onto the original clock. The parser considers word alignment, wake prefixes, scores, negation and contradictory on/off evidence before executing. The displayed score is a recognition heuristic, not a calibrated probability. No physical devices or generated replies.
 
 The input gate checks periodicity, signal crossings and an adaptive noise estimate. The browser supplies noise suppression and echo cancellation where supported. Optional enrollment uses 20 ms normalized spectral features and dynamic time warping. Multiple examples must agree. Raw enrollment audio is discarded. Treat saved acoustic patterns as sensitive. They are for phrase matching, not identity authentication. The app may activate for another person, TV or playback.
 
@@ -132,7 +141,7 @@ Wake and explicit command confidence thresholds are 0.50. A partial match can su
 
 The microphone panel displays the raw input level, estimated noise floor and extra digital gain. The gain is automatic, limited to 32× and reduced for peaks. It can help a quiet microphone when the voice is distinguishable from room noise. It cannot separate nearby speakers or reconstruct audio the microphone did not capture.
 
-The two local decoders compare word timestamps before restoring an omitted wake name or repairing a split name and a misheard command verb. If “bulb on” is unclear, say “Alexa, turn on the light” and pause. Use **Teach my voice** and the bulb training controls in your usual listening position.
+The local decoders compare word timestamps before restoring an omitted wake name or repairing a split name and a misheard command verb. If “bulb on” is unclear, say “Alexa, turn on the light” and pause. Use **Teach my voice** and the bulb training controls in your usual listening position.
 
 
 ## Regression coverage
@@ -140,3 +149,12 @@ The two local decoders compare word timestamps before restoring an omitted wake 
 Run `node --test tests/session.test.mjs` for the unit suite, including the parameterized matrix in `tests/commands.mjs`. Five names, ten command forms, two directions and thirteen conditions yield 1,300 parser cases. These are generated token sequences, not recordings. They exercise timeouts, retries, contradictory evidence, negation and independent direction and appliance scores. The browser test exercises Web Audio, a recorded negative sample, speech synthesis fixtures, offline restart, training and editing controls. No test estimates a particular user's microphone accuracy.
 
 The command parser keeps low-confidence directions from passing on the strength of the noun alone. If the decoders disagree on direction, say the full command again. Test with quiet and noisy recordings from the intended device and accent before relying on recognition. The system is not an identity check.
+
+
+### Reproducible checks
+
+Run the build and browser commands above. The workflow requires both the Node suite and the browser suite to succeed before publication. The new matrix combines eight names, three device nouns, two directions, ten word orders, three politeness forms and ten timing, literal and negation variants. It supplements the original 1,300 cases. A separate set of 1,000 seeded noise inputs checks the signal gate after calibration. These tests do not measure speech recognition accuracy.
+
+The browser suite also runs tests/replay.py. It renders twelve synthetic phrases into 16 kHz packets at the capture boundary, waits for all decoder messages and checks both the lamp and the actual text box after each phrase. The earlier live Web Audio test still covers the worklet. All decoders share one Vosk model and can make correlated mistakes. Short-command recovery discards weak auxiliary directions below 0.60 only when the narrow pass has strong aligned evidence and both other grammars recognize the wake and appliance. The mean word score describes the chosen words only.
+
+For a real-room check, use fresh speech after training. Repeat each command in quiet, with a fan, and with nearby talking at multiple distances. Record missed wakes, wrong actions, literal-text errors, false wakes per idle hour and the delay to the visible result separately. Compare both English models. Avoid sharing other people's voices without consent.

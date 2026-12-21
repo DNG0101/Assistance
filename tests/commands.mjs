@@ -257,3 +257,225 @@ test('a contradictory sentence cannot be repaired into a control, and literal co
     true,
   )
 })
+
+import { recoverShort } from '../site/engine.js'
+const wakeNames = [
+  'alexa',
+  'jarvis',
+  'hey chitti',
+  'nova',
+  'friday',
+  'siri',
+  'computer',
+  'my assistant',
+]
+for (const name of wakeNames) {
+  for (const appliance of ['bulb', 'light', 'lights']) {
+    for (const direction of ['on', 'off']) {
+      for (const form of [
+        'DEVICE POWER',
+        'turn DEVICE POWER',
+        'turn the DEVICE POWER',
+        'switch the DEVICE POWER',
+        'switch DEVICE POWER',
+        'turn POWER the DEVICE',
+        'switch POWER the DEVICE',
+        'turn POWER DEVICE',
+        'switch POWER DEVICE',
+        'the DEVICE POWER',
+      ]) {
+        const cmd = form
+          .replace('DEVICE', appliance)
+          .replace('POWER', direction)
+        for (const politeness of [cmd, 'please ' + cmd, cmd + ' please']) {
+          for (const [delay, expected] of [
+            [0, true],
+            [9.99, true],
+            [10, false],
+            [10.01, false],
+          ]) {
+            test(name + ' / ' + politeness + ' after ' + delay + 's', () => {
+              const d = device(name)
+              d.say(name)
+              const words = tokens(politeness, d.session.lastEnd + delay)
+              d.session.final(words, { verifiedOnly: true })
+              d.session.final(words, { verifiedOnly: true })
+              assert.deepEqual(d.commands, expected ? [direction === 'on'] : [])
+              assert.equal(d.notes.value, '')
+            })
+          }
+          for (const prefix of ['type', 'write', 'dictate']) {
+            test(name + ' / ' + prefix + ' ' + politeness, () => {
+              const d = device(name)
+              d.say(name + ' ' + prefix + ' ' + politeness)
+              assert.equal(d.notes.value, politeness)
+              assert.deepEqual(d.commands, [])
+            })
+          }
+          for (const prefix of ['never', 'do not', 'someone said']) {
+            test(name + ' / ' + prefix + ' ' + politeness, () => {
+              const d = device(name)
+              const w = tokens(name + ' ' + politeness)
+              d.session.final(w, {
+                blocked: blocked(w, tokens(prefix + ' ' + politeness)),
+                verifiedOnly: true,
+              })
+              assert.deepEqual(d.commands, [])
+              assert.equal(d.notes.value, '')
+            })
+          }
+        }
+      }
+    }
+  }
+  for (const cmd of [
+    'confirm clear',
+    'delete last word',
+    'delete last sentence',
+    'undo',
+    'redo',
+    'replace one with two',
+    'copy text',
+    'read my text',
+    'clear text',
+    'new line',
+    'toggle the bulb',
+    'increase brightness',
+  ]) {
+    test(name + ' blocks contradictory ' + cmd, () => {
+      const d = device(name)
+      d.say(name + ' one two')
+      d.say('clear the text box')
+      d.say(cmd, { blocked: blocked(tokens(cmd), tokens('do not ' + cmd)) })
+      d.say('confirm clear')
+      assert.deepEqual(d.actions, ['prompt'])
+      assert.equal(d.notes.value, 'One two.')
+    })
+    test(name + ' text only ' + cmd, () => {
+      const d = device(name)
+      d.say(name + ' ' + cmd, { literalOnly: true })
+      assert.equal(d.notes.value, cmd)
+      assert.deepEqual(d.actions, [])
+    })
+  }
+}
+for (const dir of ['on', 'off']) {
+  test('short control ' + dir + ' requires corroboration', () => {
+    const names = [['alexa']]
+    const words = tokens('alexa mo ma')
+    words.slice(1).forEach((w) => (w.conf = 0.55))
+    const hints = tokens('alexa bulb'),
+      short = tokens('bulb ' + dir, 0.3)
+    assert.equal(
+      recoverShort(words, hints, hints, short, names).at(-1).word,
+      dir,
+    )
+    for (const other of [
+      'alexa do not',
+      'type bulb',
+      'alexa bulb ' + (dir === 'on' ? 'off' : 'on'),
+      'alexa bulb tomorrow',
+      'alexa light',
+    ])
+      assert.equal(
+        recoverShort(words, hints, tokens(other), short, names),
+        words,
+      )
+    assert.equal(
+      recoverShort(words, hints, hints, tokens('bulb ' + dir, 2), names),
+      words,
+    )
+  })
+}
+
+test('wake pattern required even with an exact spoken prefix', () => {
+  const d = device()
+  d.say('alexa bulb on', { patternOnly: true })
+  assert.deepEqual(d.commands, [])
+  d.session.wake(2, 3)
+  d.session.final(tokens('bulb on', 4), { patternOnly: true })
+  d.session.final(tokens('alexa bulb off', 15), { patternOnly: true })
+  assert.deepEqual(d.commands, [true])
+})
+test('overlapping clear confirmation never erases', () => {
+  const d = device()
+  d.say('alexa one two')
+  d.say('clear text')
+  d.session.final(tokens('confirm clear', d.session.lastEnd - 0.15))
+  assert.equal(d.notes.value, 'One two.')
+})
+import { SpeechLevel } from '../site/acoustic.js'
+test('clipping warning uses input before amplification', () => {
+  const level = new SpeechLevel()
+  assert.equal(level.process(new Float32Array(1600).fill(0.02)).clipping, false)
+  assert.equal(level.process(new Float32Array(1600).fill(1)).clipping, true)
+})
+
+import { shortConsensus, actionConflict } from '../site/engine.js'
+test('empty transcript needs three complete aligned commands', () => {
+  const a = tokens('bulb on')
+  assert.equal(shortConsensus(a, a, a), a)
+  for (const other of [
+    [],
+    tokens('bulb off'),
+    tokens('alexa bulb on'),
+    tokens('bulb on', 1),
+    tokens('type bulb on'),
+  ])
+    assert.equal(shortConsensus(a, a, other), null)
+})
+test('aligned question opening after a split wake', () => {
+  const a = tokens('how are you')
+  assert.deepEqual(reconcile(a.slice(1), a, 'alexa'), a)
+  assert.deepEqual(
+    reconcile(a.slice(1), tokens('how are you', 1), 'alexa'),
+    a.slice(1),
+  )
+})
+for (const a of [
+  'undo',
+  'redo',
+  'delete last word',
+  'confirm clear',
+  'replace one with two',
+  'new line',
+  'read text',
+  'clear text',
+  'bulb on',
+  'bulb off',
+])
+  for (const b of [
+    'undo',
+    'redo',
+    'delete last word',
+    'confirm clear',
+    'replace one with two',
+    'new line',
+    'read text',
+    'clear text',
+    'bulb on',
+    'bulb off',
+  ])
+    test('verify ' + a + ' vs ' + b, () => {
+      assert.equal(
+        actionConflict(tokens('alexa ' + a), tokens(b), [['alexa']]),
+        a !== b,
+      )
+    })
+
+// Signal-level cases exercise the local gate, without claiming ASR accuracy.
+for (let seed = 1; seed <= 1000; seed++) {
+  test('noise and silence gate ' + seed, () => {
+    const level = new SpeechLevel()
+    let n = seed
+    const signal = Float32Array.from({ length: 1600 }, () => {
+      n = (Math.imul(n, 1664525) + 1013904223) >>> 0
+      return (n / 2147483648 - 1) * (0.00001 + (seed % 100) * 0.00012)
+    })
+    let info
+    for (let i = 0; i < 32; i++) info = level.process(signal.slice())
+    assert.equal(info.above, false)
+    assert.equal(info.gain, 1)
+    assert.equal(level.process(new Float32Array(1600)).speech, false)
+  })
+}

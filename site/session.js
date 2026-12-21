@@ -159,6 +159,8 @@ export class Session {
     const start = words[0].start
     const count = wakePrefix(words, this.names, options.verifiedOnly)
     if (!count && start >= this.deadline) return 'Waiting for wake word'
+    if (options.patternOnly && start >= this.deadline)
+      return 'Say the trained name separately'
     if (count) {
       this.set('WAKE_WORD_DETECTED')
       this.deadline = words[count - 1].end + config.silenceSeconds
@@ -168,9 +170,11 @@ export class Session {
     if (!body.length) return 'Name recognized'
 
     const text = body.map((w) => w.word).join(' ')
-    const literal = /^(type|write|dictate) (.+)$/.exec(text)
+    const literal = options.literalOnly
+      ? text
+      : /^(type|write|dictate) (.+)$/.exec(text)?.[2]
     const edit = literal ? null : action(text)
-    const confirmed = start < this.confirmUntil
+    const confirmed = start < this.confirmUntil && start >= this.promptEnd
     this.confirmUntil = -Infinity
     if (edit) {
       const essential = body.filter(
@@ -184,15 +188,10 @@ export class Session {
       )
         return 'Repeat the instruction'
       if (
-        [
-          'toggle',
-          'brightness',
-          'timer',
-          'brighter',
-          'dimmer',
-          'color',
-        ].includes(edit.kind) &&
-        options.blocked
+        options.blocked &&
+        !['sleep', 'mute', 'cancel', 'commands', 'cancelTimer'].includes(
+          edit.kind,
+        )
       )
         return 'Conflicting command ignored'
       if (edit.kind === 'sleep') {
@@ -201,6 +200,7 @@ export class Session {
         return 'Waiting for wake word'
       }
       if (edit.kind === 'clear') {
+        this.promptEnd = end
         this.confirmUntil = end + config.silenceSeconds
         edit.kind = 'prompt'
       } else if (edit.kind === 'confirm') {
@@ -248,7 +248,7 @@ export class Session {
       return 'Low dictation confidence'
     this.deadline = end + config.silenceSeconds
     if (power === null)
-      this.set('TRANSCRIBING', literal ? literal[2] : sentence(text))
+      this.set('TRANSCRIBING', literal || sentence(text))
     else {
       this.set('COMMAND_PROCESSING')
       this.set('COMMAND_EXECUTED', power)

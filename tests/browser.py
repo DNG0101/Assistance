@@ -147,6 +147,8 @@ with sync_playwright() as p:
     assert page.evaluate("document.body.scrollWidth<=innerWidth")
     page.click("#mic")
     assert page.evaluate("track.readyState==='ended'")
+    from replay import replay
+    replay(page)
     page.reload()
     assert page.inner_text("#title") == "Alexa"
     context.set_offline(True)
