@@ -54,7 +54,7 @@
           <option value="browser">Browser Web Speech API (recommended)</option>
           <option value="device">Browser on-device speech (if available)</option>
           <option value="auto">Automatic private (Whisper → Vosk)</option>
-          <option value="whisper">Local Whisper AI (English, no training)</option>
+          <option value="whisper">Local Whisper AI (no training)</option>
           <option value="offline">Offline Vosk (local model)</option>
         </select>
         <p>Browser speech may send audio to the browser provider. Choose an on-device or offline engine to keep recognition local.</p>
@@ -96,10 +96,10 @@
               <option value="browser">Browser Web Speech API</option>
               <option value="device">Browser on-device speech</option>
               <option value="auto">Automatic private (Whisper → Vosk)</option>
-              <option value="whisper">Local Whisper AI (English)</option>
+              <option value="whisper">Local Whisper AI (selected language)</option>
               <option value="offline">Offline Vosk</option>
             </select>
-            <label for="speechLang">Browser speech language</label>
+            <label for="speechLang">Speech recognition language</label>
             <select id="speechLang">
               <option value="en-IN">English (India)</option>
               <option value="en-US">English (US)</option>
@@ -107,7 +107,7 @@
               <option value="te-IN">Telugu</option>
               <option value="hi-IN">Hindi</option>
             </select>
-            <p>Browser speech and local Whisper AI accept direct bulb commands without a wake name or training. Whisper downloads a pretrained English model from this GitHub Pages site; audio stays on your device. Browser-service failures try Whisper first, then Vosk. Automatic private never uses an online speech service.</p>
+            <p>Browser speech and local Whisper AI accept direct bulb commands without a wake name or training. Whisper downloads the pretrained English or multilingual model for your selected language from this GitHub Pages site; audio stays on your device. Vosk fallback supports English only. Browser-service failures try Whisper first, then Vosk. Automatic private never uses an online speech service.</p>
             <p id="help"></p>
             <meter
               id="level"

@@ -5,6 +5,7 @@ import { cleanName, normalize, Session, wakePrefix } from './session.js'
 import { load, connect, reconcile, actionConflict, blocked } from './engine.js'
 import { browserRecognizer, startBrowserSpeech, nlpPower, choosePower } from './native.js'
 import { connectWhisper } from './whisper.js'
+import { whisperOptions } from './whisper-options.js'
 import { nextEngine, resolveEngine } from './recovery.js'
 
 const $ = (id) => document.getElementById(id)
@@ -863,6 +864,7 @@ async function start(quick = false, fallback = false) {
       if(current!==run)return
       run.now=0
       run.commandUntil=0
+      run.whisperOptions=whisperOptions(speechLang)
       run.session=session(run)
       show('MODEL_LOADING','Preparing local Whisper AI…')
       const fallbackLocal=message=>{
@@ -871,7 +873,7 @@ async function start(quick = false, fallback = false) {
       }
       await connectWhisper(run,{
         onReady:()=>{if(current===run){
-          $('notice').textContent='Local Whisper AI · no training · English'
+          $('notice').textContent='Local Whisper AI · no training · '+run.whisperOptions.label
           show('ACTIVE_LISTENING','Say “bulb on” or “bulb off”.')
         }},
         onFrame:(now,level,info)=>{
@@ -879,7 +881,7 @@ async function start(quick = false, fallback = false) {
           run.now=now
           $('level').value=level
           $('count').textContent=run.session.remaining(now)?Math.ceil(run.session.remaining(now))+' s':''
-          $('monitor').textContent=run.input+' · Whisper AI · '+(info.speech?'Speech detected':'Listening')
+          $('monitor').textContent=run.input+' · Whisper AI ('+run.whisperOptions.label+') · '+(info.speech?'Speech detected':'Listening')
         },
         onText:(raw,start,end)=>{
           if(current!==run)return
@@ -899,7 +901,7 @@ async function start(quick = false, fallback = false) {
     clearTimeout(run.timer)
     listen(run, fail)
     if (run.directPower) {
-      $('notice').textContent='Offline Vosk fallback · no training required.'
+      $('notice').textContent='Offline Vosk fallback · English · no training required.'
       $('help').textContent='Say “bulb on” or “bulb off”.'
     }
     if (run.localOnly) {

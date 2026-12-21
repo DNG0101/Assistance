@@ -136,4 +136,4 @@ if (out / "app.js").exists():
         .replace("ASSET_MAP", json.dumps(files))
         .replace("BUILD_ID", digest((str(files) + sw.read_text()).encode())[:16])
     )
-    assert sum(p.stat().st_size for p in out.rglob("*") if p.is_file()) < 250_000_000
+    assert sum(p.stat().st_size for p in out.rglob("*") if p.is_file()) < 350_000_000

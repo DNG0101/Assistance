@@ -61,5 +61,5 @@ export async function connectWhisper(run,{onReady,onFrame,onText,onStatus,onErro
     drain()
   }
   timer=setTimeout(()=>fail('Whisper model load timed out'),150000)
-  worker.postMessage({type:'init'})
+  worker.postMessage({type:'init',model:run.whisperOptions?.model,language:run.whisperOptions?.language})
 }

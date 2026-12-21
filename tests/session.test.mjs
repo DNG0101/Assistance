@@ -634,3 +634,29 @@ test('Indian language command forms are complete, with no opposite-direction gue
   for(const phrase of ['लाइट बंद मत करो','light on and off','light band karo or on','లైట్ ఆన్ చేయవద్దు'])
     assert.equal(nlpPower(phrase),null,phrase)
 })
+
+
+import {whisperOptions,whisperModel} from '../site/whisper-options.js'
+test('Whisper model selection is local, bounded and language-specific',()=>{
+  assert.equal(whisperOptions('en-IN').model,'Xenova/whisper-tiny.en')
+  assert.deepEqual(whisperOptions('te-IN'),{model:'Xenova/whisper-tiny',language:'telugu',label:'Telugu'})
+  assert.equal(whisperOptions('hi-IN').language,'hindi')
+  assert.equal(whisperOptions('unknown').language,null)
+  assert.equal(whisperModel('https://example.invalid','hindi').model,'Xenova/whisper-tiny.en')
+  assert.equal(whisperModel('Xenova/whisper-tiny','telugu').language,'telugu')
+})
+test('alternatives cannot promote incidental conversation to a bulb command',()=>{
+  for(const raw of ['ball on the table','light on the wall','well on my way','bulb on the shelf','bulb on and off']){
+    const result=choosePower(raw,.9,[{text:'bulb on',confidence:.9}])
+    assert.equal(result.power,null,raw)
+  }
+  assert.equal(choosePower('ball off',.8,[{text:'bulb off',confidence:.8}]).power,false)
+  assert.equal(choosePower('ball off',.2,[{text:'bulb off',confidence:.8}]).power,null)
+})
+test('mixed-language power commands preserve exact direction',()=>{
+  for(const phrase of ['light ఆన్ చేయండి','లైట్ on చేయి','लाइट को चालू कर दो','light on करो'])
+    assert.equal(nlpPower(phrase),true,phrase)
+  for(const phrase of ['light ఆఫ్ చేయండి','లైట్ off చేయి','लाइट को बंद कर दो','light off करो'])
+    assert.equal(nlpPower(phrase),false,phrase)
+  assert.equal(nlpPower('लाइट को बंद मत करो'),null)
+})

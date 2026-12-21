@@ -331,3 +331,26 @@ release on stop. The fixture uses synthetic recorded English audio rather than
 a live human voice. This adapts JSVoice's hybrid fallback/circuit breaker
 concept, Whisper Web's worker pipeline, TFJS's rejection rules, Sherpa's
 endpoint approach and whisper.cpp's command mode without duplicating models.
+
+
+### Multilingual local recognition and strict command recovery
+
+The language selector now chooses the original English checkpoint for English,
+or the separately pinned multilingual Xenova/whisper-tiny checkpoint for Hindi
+and Telugu. Both are packaged by the build, loaded on demand, and run locally
+with the same browser runtime. The multilingual quantized model adds roughly
+61 MB of ONNX weights to the site (not to the English session download).
+No audio is sent to an external inference service in local modes. Offline
+Vosk remains an English-only fallback and is labeled accordingly. Actual
+Hindi/Telugu accuracy varies with speech and model quality; the browser
+regression verifies the multilingual model's actual English fixture inference,
+not native-language speech accuracy.
+
+Inspired by JSVoice phrase routing and Whisper.cpp guided commands, alternative
+recognition now requires a complete canonical command shape and independent
+polarity agreement, rather than allowing a device/direction mention to promote
+ordinary conversation into a command. Mixed-script Telugu/Hindi phrases are
+accepted only in bounded complete command forms. The worker limits generated
+tokens and selects only known model identifiers and supported language prompts.
+The same audio VAD, noise rejection, endpoint, bounded queues and resource
+cleanup described above are retained.

@@ -25,7 +25,7 @@ try:
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(url)
-        result = page.evaluate("""async () => {
+        transcribe = """async options => {
           const ctx = new OfflineAudioContext(1,16000,16000)
           const wav = await ctx.decodeAudioData(await fetch('../.cache/whisper-test.wav').then(r=>r.arrayBuffer()))
           const render = new OfflineAudioContext(1,Math.ceil(wav.duration*16000)+8000,16000)
@@ -44,12 +44,16 @@ try:
               if(data.type==='result')finish(resolve,data.text)
               if(data.type==='error')finish(reject,Error(data.message))
             }
-            worker.postMessage({type:'init'})
+            worker.postMessage({type:'init',...options})
           })
-        }""")
+        }"""
+        result = page.evaluate(transcribe, {})
         print("Whisper real PCM transcription:", repr(result), flush=True)
         assert isinstance(result, str) and result.strip(), "Whisper returned no text"
         assert page.evaluate("""async text => (await import('./native.js')).nlpPower(text) === true""", result)
+        multilingual = page.evaluate(transcribe, {"model": "Xenova/whisper-tiny", "language": "english"})
+        print("Multilingual Whisper real PCM transcription (English fixture):", repr(multilingual), flush=True)
+        assert page.evaluate("""async text => (await import('./native.js')).nlpPower(text) === true""", multilingual)
         assert not errors, errors
         context.close()
         # Genuine model + real PCM through the actual application capture path.

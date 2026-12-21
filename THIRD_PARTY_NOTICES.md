@@ -18,3 +18,7 @@ Test only, excluded from the site: [Vosk API example recording](https://github.c
 - [Xenova/whisper-tiny.en](https://huggingface.co/Xenova/whisper-tiny.en/tree/587f87336f46d17831cc9a2539389bef5f082537),
   Apache-2.0, quantized pretrained English model, pinned revision. No model
   training or user recording is distributed.
+
+- [Xenova/whisper-tiny](https://huggingface.co/Xenova/whisper-tiny/tree/ce70c25689c3694faf5ec8206517cd53f0cfb03f),
+  Apache-2.0, multilingual quantized checkpoint, bundled for optional Hindi
+  and Telugu local recognition; English-only checkpoint remains available.

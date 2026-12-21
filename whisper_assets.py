@@ -8,6 +8,8 @@ from pathlib import Path
 
 REV = "587f87336f46d17831cc9a2539389bef5f082537"
 MODEL = "Xenova/whisper-tiny.en"
+MULTI_REV = "ce70c25689c3694faf5ec8206517cd53f0cfb03f"
+MULTI_MODEL = "Xenova/whisper-tiny"
 VERSION = "2.17.2"
 BASE = "https://huggingface.co"
 FILES = ("config.json", "generation_config.json", "preprocessor_config.json",
@@ -59,12 +61,20 @@ def build_whisper(out):
         for m in tar.getmembers():
             if m.isfile() and m.name.lower().split("/")[-1] in ("license", "license.txt", "thirdpartynotices.txt"):
                 (target / ("onnx-" + Path(m.name).name)).write_bytes(tar.extractfile(m).read())
+    bundle_model(cache, target, MODEL, REV)
+    bundle_model(cache / "multilingual", target, MULTI_MODEL, MULTI_REV)
+    (target / "version.json").write_text(json.dumps({
+        "runtime": VERSION, "models": {MODEL: REV, MULTI_MODEL: MULTI_REV}}))
+
+
+def bundle_model(cache, target, model, revision):
+    cache.mkdir(parents=True, exist_ok=True)
     entries = {}
     for folder in ("", "/onnx"):
         meta = cache / ("tree-onnx.json" if folder else "tree.json")
         if not meta.exists():
             part = meta.with_suffix(".part")
-            curl(f"{BASE}/api/models/{MODEL}/tree/{REV}{folder}", part)
+            curl(f"{BASE}/api/models/{model}/tree/{revision}{folder}", part)
             json.loads(part.read_text())
             part.replace(meta)
         entries.update({item["path"]: item for item in json.loads(meta.read_text()) if item["type"] == "file"})
@@ -75,13 +85,12 @@ def build_whisper(out):
         if not verify(path, entry):
             part = path.with_suffix(path.suffix + ".part")
             for attempt in range(2):
-                curl(f"{BASE}/{MODEL}/resolve/{REV}/{name}", part)
+                curl(f"{BASE}/{model}/resolve/{revision}/{name}", part)
                 if verify(part, entry):
                     part.replace(path)
                     break
             else:
                 raise ValueError("Whisper asset failed integrity check: " + name)
-        dest = target / "models" / MODEL / name
+        dest = target / "models" / model / name
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, dest)
-    (target / "version.json").write_text(json.dumps({"runtime": VERSION, "model": MODEL, "revision": REV}))
