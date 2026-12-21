@@ -16,7 +16,7 @@
   <body>
     <header>
       <strong><img src="icon.svg" alt="" width="34" />Assistance</strong
-      ><span>On this device</span>
+      ><span>Voice assistant</span>
     </header>
     <main>
       <form id="setup" hidden>
@@ -49,13 +49,20 @@
           autocomplete="off"
           spellcheck="false"
         />
+        <label for="setupEngine">Speech engine (no training required)</label>
+        <select id="setupEngine">
+          <option value="browser">Browser Web Speech API (recommended)</option>
+          <option value="device">Browser on-device speech (if available)</option>
+          <option value="offline">Offline Vosk (local model)</option>
+        </select>
+        <p>Browser speech may send audio to the browser provider. Choose an on-device or offline engine to keep recognition local.</p>
         <p id="invalid" role="alert"></p>
         <button class="primary">
           Save and Continue <span aria-hidden="true">→</span>
         </button>
         <small
-          >Next, allow microphone access. The first download is about 46 MB.
-          Your voice stays on this device.</small
+          >Next, allow microphone access. No voice training is necessary.
+          Offline Vosk requires a model download.</small
         >
         <button type="button" id="cancel" hidden>Cancel</button>
       </form>
@@ -80,6 +87,23 @@
               </svg>
             </button>
             <h2 id="status" role="status"></h2>
+            <button id="browserStart">Start browser voice (no training)</button>
+            <p>Browser recognition may use the provider's online speech service.</p>
+            <label for="speechEngine">Recognition engine</label>
+            <select id="speechEngine">
+              <option value="browser">Browser Web Speech API</option>
+              <option value="device">Browser on-device speech</option>
+              <option value="offline">Offline Vosk</option>
+            </select>
+            <label for="speechLang">Browser speech language</label>
+            <select id="speechLang">
+              <option value="en-IN">English (India)</option>
+              <option value="en-US">English (US)</option>
+              <option value="en-GB">English (UK)</option>
+              <option value="te-IN">Telugu</option>
+              <option value="hi-IN">Hindi</option>
+            </select>
+            <p>Browser mode accepts direct bulb commands without a wake name. Offline Vosk is the automatic fallback if the browser service fails.</p>
             <p id="help"></p>
             <meter
               id="level"

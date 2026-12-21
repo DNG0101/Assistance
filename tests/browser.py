@@ -78,6 +78,7 @@ with sync_playwright() as p:
     page.reload()
     assert page.evaluate("document.body.scrollWidth<=innerWidth")
     page.fill("#name", "  aLEXa ")
+    page.select_option("#setupEngine", "offline")
     start = time.monotonic()
     page.click(".primary")
     page.wait_for_selector("body[data-state=STANDBY],body[data-state=ERROR_RECOVERY]")
@@ -197,4 +198,41 @@ with sync_playwright() as p:
     page.click("#reset")
     page.wait_for_selector("#setup")
     assert not errors, errors
+    context.set_offline(False)
+    native_context=browser.new_context()
+    native_page=native_context.new_page()
+    native_errors=[]
+    native_page.on("pageerror", lambda e: native_errors.append(str(e)))
+    native_page.add_init_script("""() => {
+      window.SpeechRecognition=class {
+        constructor(){window.speech=this}
+        start(){queueMicrotask(()=>this.onstart?.())}
+        abort(){}
+        emit(text,final=true,confidence=.9){
+          const result=[{transcript:text,confidence}]
+          result.isFinal=final
+          this.onresult?.({resultIndex:0,results:[result]})
+        }
+      }
+    }""")
+    native_page.goto(url)
+    native_page.fill("#name","Raju")
+    native_page.select_option("#setupEngine","browser")
+    native_page.click(".primary")
+    expect(native_page.locator("#status")).to_have_text("Listening")
+    native_page.evaluate("speech.emit('please turn on the light', false)")
+    expect(native_page.locator("#power")).to_have_text("OFF")
+    native_page.evaluate("speech.emit('please turn on the light')")
+    expect(native_page.locator("#power")).to_have_text("ON")
+    native_page.evaluate("speech.emit('do not turn off the light')")
+    expect(native_page.locator("#power")).to_have_text("ON")
+    native_page.evaluate("speech.emit('could you switch off the bulb please')")
+    expect(native_page.locator("#power")).to_have_text("OFF")
+    native_page.evaluate("speech.emit('Raju bulb on')")
+    expect(native_page.locator("#power")).to_have_text("ON")
+    native_page.click("#mic")
+    native_page.evaluate("speech.emit('bulb off')")
+    expect(native_page.locator("#power")).to_have_text("ON")
+    assert not native_errors, native_errors
+    native_context.close()
     browser.close()

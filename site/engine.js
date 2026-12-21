@@ -292,7 +292,7 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
       if (
         agreed &&
         run.session &&
-        (wakePrefix(agreed, wakeNames, true) ||
+        (run.directPower || wakePrefix(agreed, wakeNames, true) ||
           run.session.remaining(clock(agreed[0].start)))
       ) {
         const words = timed(agreed)

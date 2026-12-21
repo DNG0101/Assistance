@@ -3,6 +3,7 @@ import { distance, matches, classify, validProfile, commandScores } from './acou
 import { config } from './config.js'
 import { cleanName, normalize, Session, wakePrefix } from './session.js'
 import { load, connect, reconcile, actionConflict, blocked } from './engine.js'
+import { browserRecognizer, startBrowserSpeech, nlpPower } from './native.js'
 
 const $ = (id) => document.getElementById(id)
 const key = 'assistance:' + location.pathname.replace(/index\.html$/, '')
@@ -11,7 +12,9 @@ let controls = null,
   device = '',
   accent = 'english',
   pitch = true,
-  personalMode = false
+  personalMode = false,
+  speechMode = 'browser',
+  speechLang = 'en-IN'
 let name = '',
   alias = '',
   current = null
@@ -26,6 +29,8 @@ try {
   if (validProfile(saved?.controls?.on) && validProfile(saved?.controls?.off))
     controls = saved.controls
   personalMode = !!controls && saved?.personalMode === true
+  if (saved) speechMode = ['browser','device','offline'].includes(saved.speechMode) ? saved.speechMode : 'offline'
+  if (['en-IN','en-US','en-GB','te-IN','hi-IN'].includes(saved?.speechLang)) speechLang=saved.speechLang
 } catch {}
 function save() {
   try {
@@ -41,6 +46,8 @@ function save() {
           pitch,
           controls,
           personalMode,
+          speechMode,
+          speechLang,
         }),
       )
     else localStorage.removeItem(key)
@@ -93,6 +100,9 @@ function setup(edit = false) {
   $('name').value = name
   $('accent').value = accent
   $('pitch').checked = pitch
+  $('setupEngine').value = speechMode
+  $('speechEngine').value = speechMode
+  $('speechLang').value = speechLang
   $('forgetBulb').hidden = !controls
   $('personalMode').disabled = !controls
   $('personalMode').checked = personalMode && !!controls
@@ -110,6 +120,8 @@ function stop(message = '') {
     if (run.reading) window.speechSynthesis.cancel()
     clearTimeout(run.timer)
     run.abort.abort()
+    run.nativeStop?.()
+    clearInterval(run.nativeTick)
     run.capture?.port.close()
     run.model?.worker.terminate()
     run.stream?.getTracks().forEach((track) => track.stop())
@@ -517,6 +529,17 @@ function listen(run, fail) {
         blocked(original, check) ||
         actionConflict(joined, check, run.session.names) ||
         actionConflict(joined, original, run.session.names)
+      // Browser-service fallback retains no-wake NLP power control, but
+      // only for a complete explicit command with no conflicting evidence.
+      const direct = run.directPower && !$('literalOnly').checked && !conflict &&
+        joined.every(w=>w.conf>=config.commandConfidence)
+        ? nlpPower(joined.map(w=>w.word).join(' '),[name,alias]) : null
+      if (typeof direct === 'boolean') {
+        if (run.session.personalPower(direct,joined[0].start,joined.at(-1).end)) {
+          $('help').textContent=direct?'Bulb ON · offline NLP':'Bulb OFF · offline NLP'
+          return
+        }
+      }
       const outcome = run.session.final(joined, {
         verifiedOnly: true,
         includeName: $('includeName').checked,
@@ -621,8 +644,85 @@ function listen(run, fail) {
     fail,
   )
 }
-async function start(quick = false) {
+function startNative() {
+  const Ctor=browserRecognizer()
+  const local=speechMode==='device'
+  if (!Ctor || (local && !('processLocally' in Ctor.prototype))) {
+    $('notice').textContent='Browser speech unavailable. Using offline recognition without training.'
+    return start(false,true)
+  }
+  const run=current={abort:new AbortController(),native:true,now:0,cutoff:0,
+    commandUntil:0,resetDetector:()=>{},phrases:[]}
+  const clock=()=>performance.now()/1000
+  run.now=clock()
+  run.session=session(run)
+  $('mic').setAttribute('aria-pressed','true')
+  $('mic').setAttribute('aria-label','Stop microphone')
+  $('notice').textContent=local?'On-device browser speech recognition.':'Browser speech service may process microphone audio remotely.'
+  show('PERMISSION_REQUIRED','Allow browser speech recognition. No training needed.')
+  const fallback=code=>{
+    if(current!==run)return
+    if(['not-allowed','service-not-allowed','NotAllowedError','audio-capture'].includes(code)){
+      stop('Microphone or speech permission unavailable. Allow access or choose Offline Vosk.')
+      return
+    }
+    stop()
+    $('notice').textContent='Browser speech unavailable ('+code+'). Switching to offline recognition.'
+    start(false,true)
+  }
+  const onText=(raw,final,confidence)=>{
+    if(current!==run || run.reading)return
+    run.now=clock()
+    $('result').textContent=(final?'Heard: ':'Hearing: ')+raw
+    if(!final){$('help').textContent='Hearing: '+raw;return}
+    if(run.now<run.cutoff)return
+    const power=$('literalOnly').checked?null:nlpPower(raw,[name,alias])
+    if(power!==null && !(confidence>0 && confidence<config.commandConfidence)){
+      const end=run.now
+      const start=Math.max(run.session.lastEnd+0.001,end-0.15)
+      if(start<end && run.session.personalPower(power,start,end)){
+        $('help').textContent=power?'Bulb ON · browser NLP':'Bulb OFF · browser NLP'
+        return
+      }
+    }
+    const tokens=normalize(raw).split(' ').filter(Boolean)
+    if(!tokens.length)return
+    const end=run.now
+    const start=Math.max(run.session.lastEnd+0.001,end-0.5)
+    if(start>=end)return
+    const conf=Number.isFinite(confidence)&&confidence>0?confidence:1
+    const words=tokens.map((word,i)=>({word,conf,start:start+(end-start)*i/tokens.length,end:start+(end-start)*(i+1)/tokens.length}))
+    const result=run.session.final(words,{verifiedOnly:true,includeName:$('includeName').checked,literalOnly:$('literalOnly').checked})
+    $('help').textContent=result||'Say “bulb on” or “bulb off”.'
+  }
+  const launch=()=>{
+    if(current!==run)return
+    try{
+      const dispose=startBrowserSpeech({Ctor,lang:speechLang,local,onText,
+        onState:state=>{
+          if(current!==run)return
+          if(state==='listening'){
+            show('ACTIVE_LISTENING','Say “bulb on” or “bulb off”. No wake name required.')
+            $('monitor').textContent='Browser speech · '+speechLang
+          }else $('help').textContent=state==='reconnecting'?'Reconnecting speech service…':state==='processing'?'Recognizing speech…':'Hearing speech…'
+        },onFailure:fallback})
+      if(current===run)run.nativeStop=dispose
+      else dispose()
+    }catch(e){fallback(e.message||'start-failed')}
+  }
+  run.nativeTick=setInterval(()=>{
+    if(current!==run)return
+    run.now=clock()
+    $('count').textContent=run.session.remaining(run.now)?Math.ceil(run.session.remaining(run.now))+' s':''
+  },250)
+  // Browser service recognition starts from the user's microphone gesture.
+  launch()
+}
+
+async function start(quick = false, fallback = false) {
   if (current) return
+  if (document.hidden) return stop('Open this tab before starting the microphone.')
+  if (!quick && !fallback && !personalMode && speechMode!=='offline') return startNative()
   const localOnly = quick === true || (personalMode && !!controls)
   if (
     !navigator.mediaDevices?.getUserMedia ||
@@ -644,6 +744,7 @@ async function start(quick = false) {
     controls,
     phrases: [],
     localOnly,
+    directPower: fallback,
   })
   const fail = (message) => {
     if (current === run)
@@ -781,13 +882,15 @@ $('setup').onsubmit = (e) => {
     profile = []
   }
   name = value
+  speechMode=$('setupEngine').value
+  if(speechMode!=='offline') personalMode=false
   save()
   setup()
   start()
 }
 $('mic').onclick = () => (current ? stop() : start())
 $('quickBulb').onclick = () => {
-  if (current?.session && !current.training) return beginTraining(true,true)
+  if (current?.session && !current.native && !current.training) return beginTraining(true,true)
   if (current) stop()
   start(true)
 }
@@ -815,6 +918,8 @@ $('reset').onclick = () => {
   personalMode = false
   accent = 'english'
   pitch = true
+  speechMode = 'browser'
+  speechLang = 'en-IN'
   $('literalOnly').checked = false
   $('device').value = ''
   save()
@@ -844,6 +949,11 @@ for (const id of ['literalOnly', 'patternOnly', 'personalMode'])
       save()
     }
     if (!current?.session) return
+    if (current.native && id==='personalMode' && personalMode) {
+      stop()
+      start()
+      return
+    }
     if (current.localOnly && !personalMode) {
       stop()
       start()
@@ -992,6 +1102,25 @@ $('audio').ontoggle = () => {
   else $('result').textContent = ''
 }
 navigator.mediaDevices?.addEventListener?.('devicechange', refreshInputs)
+for(const id of ['speechEngine','speechLang']) $(id).onchange=()=>{
+  const active=!!current
+  if(active)stop()
+  speechMode=$('speechEngine').value
+  speechLang=$('speechLang').value
+  personalMode=false
+  $('personalMode').checked=false
+  save()
+  if(active)start()
+}
+$('browserStart').onclick=()=>{
+  if(current)stop()
+  speechMode='browser'
+  personalMode=false
+  $('speechEngine').value='browser'
+  $('personalMode').checked=false
+  save()
+  start()
+}
 for (const id of ['device', 'accent', 'pitch'])
   $(id).onchange = () => {
     const active = !!current

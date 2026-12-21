@@ -521,3 +521,36 @@ test('command diagnostics reject ambiguous and out-of-range inputs', () => {
   assert.equal(commandScores(controls,[]).power,null)
   assert.equal(commandScores({on:[a,a,a],off:[a,a,a]},a).power,null)
 })
+
+
+import { nlpPower, browserRecognizer, startBrowserSpeech } from '../site/native.js'
+test('natural language bulb commands do not require training or wake name',()=>{
+  for(const phrase of ['bulb on','turn the light on','please switch on the lamp','could you turn on my light please','Raju bulb on','బల్బ్ ఆన్ చేయండి'])
+    assert.equal(nlpPower(phrase,['Raju']),true,phrase)
+  for(const phrase of ['bulb off','switch the lights off','kindly turn off the light now','Raju bulb off','లైట్ ఆఫ్ చేయండి'])
+    assert.equal(nlpPower(phrase,['Raju']),false,phrase)
+  for(const phrase of ['do not turn on the light','what if the bulb is on','type bulb off','bulb on and off','bulb','on','I said bulb on','turn off the microphone'])
+    assert.equal(nlpPower(phrase,['Raju']),null,phrase)
+})
+test('browser adapter uses final flag and cancels restart when stopped',()=>{
+  let instance, task, cancelled=false,seen=[]
+  class Fake {
+    constructor(){instance=this}
+    start(){this.onstart?.()}
+    abort(){}
+  }
+  assert.equal(browserRecognizer({webkitSpeechRecognition:Fake}),Fake)
+  const stop=startBrowserSpeech({Ctor:Fake,lang:'en-IN',onText:(...a)=>seen.push(a),onState:()=>{},onFailure:()=>assert.fail('unexpected failure'),schedule:fn=>{task=fn;return 1},cancel:()=>{cancelled=true}})
+  let result=[{transcript:'bulb on',confidence:.9}]
+  result.isFinal=false
+  instance.onresult({resultIndex:0,results:[result]})
+  assert.equal(seen[0][1],false)
+  result.isFinal=true
+  instance.onresult({resultIndex:0,results:[result]})
+  assert.equal(seen[1][1],true)
+  instance.onend()
+  assert.equal(typeof task,'function')
+  stop()
+  assert.equal(cancelled,true)
+  assert.equal(instance.onresult,null)
+})

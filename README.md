@@ -229,3 +229,29 @@ recognition failures. The audio panel reports both acoustic distances when
 a personal command is rejected; lower distance means a closer template,
 not a calibrated probability. The normal model remains available and its
 existing wake, dictation, safety and command checks remain in place.
+
+
+### No-training browser Web Speech + NLP
+
+Select Browser Web Speech API when saving the assistant name, or click
+Start browser voice (no training). The native browser recognition API uses
+English (India) by default, with other language options. The browser provider
+may process microphone audio remotely; no API key is used or exposed. Choose
+Browser on-device speech to request local browser recognition (requires an
+installed language pack and browser support), or Offline Vosk to keep all
+recognition local. A service/network error automatically switches to offline
+Vosk with direct NLP bulb commands enabled. Permission errors stop listening
+and provide instructions, instead of attempting to bypass permission.
+
+The local rule-based NLP router recognizes complete natural-language power
+requests including polite variants, synonyms, optional wake names and selected
+Telugu commands. No examples need to be recorded. Final recognition results
+only change the bulb, with negative/literal requests rejected. Other English
+commands use the existing wake/session parser. Native recognition automatically
+restarts after normal service endings, with bounded retries; stopping or
+leaving the page cancels restarts. Browser mode uses the system/browser-selected
+microphone. Offline Vosk uses the app's device selector. Personalized training
+remains optional. JSVoice and annyang informed the native lifecycle and command
+routing; the implementation is an independent adapter, not either npm library.
+The native API mock in browser tests verifies the complete result-to-bulb
+path, but cannot guarantee the browser vendor's live speech service accuracy.
