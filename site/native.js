@@ -36,11 +36,17 @@ export function nlpPower(value, names = []) {
 export function choosePower(raw,confidence,alternatives=[],names=[]){
   const first=nlpPower(raw,names)
   const text=normalizeSpeech(raw)
-  if (/\b(?:not|no|never|dont|cannot|cant|wont|without|if|why|how|what|said|say|type|write|dictate|instead)\b/.test(text))
-    return {power:null,blocked:true}
+  // Explicit literal dictation must remain text, even when it contains
+  // appliance words. Ordinary questions and negative notes also remain text.
+  if (/\b(?:type|write|dictate)\b/.test(text))
+    return {power:null,blocked:false}
   const good=c=>!Number.isFinite(c)||c===0||c>=0.5
   const votes=alternatives.slice(0,3).filter(a=>good(a.confidence))
     .map(a=>nlpPower(a.text,names)).filter(p=>p!==null)
+  const device=/\b(?:bulb|bulbs|light|lights|lamp|lamps|well|ball|bowl)\b/.test(text)
+  const direction=/\b(?:on|off)\b/.test(text)
+  if (/\b(?:not|no|never|dont|cannot|cant|wont|without|if|why|how|what|said|say|instead)\b/.test(text))
+    return {power:null,blocked:(device&&direction)||votes.length>0}
   if(first!==null){
     if(!good(confidence)||votes.some(p=>p!==first))return {power:null,blocked:true}
     return {power:first,blocked:false}

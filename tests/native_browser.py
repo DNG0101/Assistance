@@ -55,6 +55,11 @@ try:
         expect(page.locator("#power")).to_have_text("ON")
         page.evaluate("mockSpeech.emit('bulb off',true,.2,4)")
         expect(page.locator("#power")).to_have_text("ON")
+        page.evaluate("mockSpeech.emit('Raju what are you doing',true,.9,5)")
+        assert "what are you doing" in page.input_value("#text").lower()
+        page.evaluate("mockSpeech.emit('type bulb off',true,.9,6)")
+        assert "bulb off" in page.input_value("#text").lower()
+        expect(page.locator("#power")).to_have_text("ON")
         page.evaluate("mockSpeech.onend()")
         # Poll via the supported evaluate API, not wait_for_function's
         # string evaluator (blocked by the production CSP).

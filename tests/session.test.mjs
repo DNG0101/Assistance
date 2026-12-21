@@ -595,6 +595,9 @@ test('alternative recognition only recovers a supported, unambiguous power inten
   assert.equal(choosePower('do not turn on the light',.9,[{text:'bulb on',confidence:.9}]).power,null)
   assert.equal(choosePower('hello there',.9,[{text:'bulb on',confidence:.9}]).power,null)
   assert.equal(choosePower('bulb off',.2,[]).blocked,true)
+  assert.deepEqual(choosePower('Raju what are you doing',.9,[],['Raju']),{power:null,blocked:false})
+  assert.deepEqual(choosePower('type bulb off',.9,[{text:'bulb off',confidence:.9}]),{power:null,blocked:false})
+  assert.deepEqual(choosePower('I do not like this',.9,[]),{power:null,blocked:false})
 })
 test('Whisper utterances preserve pre-roll, require voiced frames and stop at silence',()=>{
   const b=new UtteranceBuffer(),packet=new Float32Array(1600).fill(.1)
