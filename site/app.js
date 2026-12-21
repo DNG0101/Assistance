@@ -448,15 +448,21 @@ function listen(run, fail) {
           !check.some(
             (w) =>
               w.word === direction.word &&
-              w.conf >= 0.8 &&
+              w.conf >= config.commandConfidence &&
               Math.abs(w.end - direction.end) < 0.2,
           ) ||
-          !check.some((w) => /^(bulb|lights?)$/.test(w.word) && w.conf >= 0.8)
+          !check.some(
+            (w) =>
+              /^(bulb|lights?)$/.test(w.word) &&
+              w.conf >= config.commandConfidence,
+          )
         )
           joined = original
       }
       const literalHint = check.some(
-        (w) => /^(type|write|dictate)$/.test(w.word) && w.conf >= 0.85,
+        (w) =>
+          /^(type|write|dictate)$/.test(w.word) &&
+          w.conf >= config.commandConfidence,
       )
       if (
         literalHint &&
@@ -469,7 +475,8 @@ function listen(run, fail) {
         return
       }
       const uncertain = hints.some(
-        (w) => /^(bulb|lights?)$/.test(w.word) && w.conf > 0.55,
+        (w) =>
+          /^(bulb|lights?)$/.test(w.word) && w.conf >= config.commandConfidence,
       )
       const conflict =
         blocked(words, hints) ||
@@ -491,7 +498,7 @@ function listen(run, fail) {
           (check.length <= 5 &&
             check.some((w) => /^(bulb|lights?)$/.test(w.word)) &&
             check.some((w) => /^(on|off)$/.test(w.word)) &&
-            check.every((w) => w.conf >= 0.85)),
+            check.every((w) => w.conf >= config.commandConfidence)),
         trained: (body) => {
           if (!run.controls || !uncertain) return null
           const p = run.phrases.find(
@@ -507,7 +514,7 @@ function listen(run, fail) {
           const opposite = power ? 'off' : 'on'
           if (
             [...body, ...hints, ...check].some(
-              (w) => w.word === opposite && w.conf >= 0.6,
+              (w) => w.word === opposite && w.conf >= config.commandConfidence,
             )
           )
             return null
@@ -535,7 +542,7 @@ function listen(run, fail) {
       }
       if ($('audio').open) {
         const format = (list) => list.map((w) => w.word).join(' ') || '—'
-        const score = Math.round(
+        const score = Math.floor(
           (joined.reduce((sum, w) => sum + w.conf, 0) * 100) / joined.length,
         )
         $('result').textContent =
@@ -549,6 +556,10 @@ function listen(run, fail) {
           ' · Mean word confidence ' +
           score +
           '% · ' +
+          joined
+            .filter((w) => /^(bulb|lights?|on|off)$/.test(w.word))
+            .map((w) => w.word + ' ' + Math.floor(w.conf * 100) + '% · ')
+            .join('') +
           (outcome || 'Ignored')
       }
     },

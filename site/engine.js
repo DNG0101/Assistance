@@ -1,3 +1,4 @@
+import { config } from './config.js'
 import { action, commandPhrases, colors } from './actions.js'
 import { SpeechLevel, PhraseDetector } from './acoustic.js'
 import {
@@ -282,7 +283,10 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
         run.pitch,
       )
       const credible = (seq) =>
-        seq.filter((w) => !/^(on|off)$/.test(w.word) || w.conf >= 0.6)
+        seq.filter(
+          (w) =>
+            !/^(on|off)$/.test(w.word) || w.conf >= config.commandConfidence,
+        )
       const named = brief
         ? verifyNamedPhrase(original, candidates, check, narrow, wakeNames)
         : null
@@ -455,7 +459,10 @@ export function blocked(words, hints) {
   const text = phrase(words),
     candidate = phrase(hints)
   if (negative.test(text) || negative.test(candidate)) return true
-  const joined = text + ' ' + candidate
+  // Negations always veto. A low-scoring auxiliary direction by itself
+  // should not override an accepted explicit command.
+  const joined =
+    text + ' ' + phrase(hints.filter((w) => w.conf >= config.commandConfidence))
   return /\bon\b/.test(joined) && /\boff\b/.test(joined)
 }
 export function reconcile(words, hints, name = '', alias = '') {
@@ -479,7 +486,7 @@ export function reconcile(words, hints, name = '', alias = '') {
     if (
       prefix.length === 1 &&
       hints[offset]?.word === prefix[0] &&
-      hints[offset].conf >= 0.8 &&
+      hints[offset].conf >= config.wakeConfidence &&
       nearWake(words[offset]?.word, prefix[0]) &&
       (words[offset].word === prefix[0] ||
         words[offset].word.slice(0, 4) === prefix[0].slice(0, 4)) &&
@@ -498,7 +505,7 @@ export function reconcile(words, hints, name = '', alias = '') {
   const wake = hints[offset]
   if (
     wake &&
-    wake.conf >= 0.9 &&
+    wake.conf >= config.wakeConfidence &&
     prefixes.some((p) => p.length === 1 && p[0] === wake.word) &&
     nearWake(supported[offset]?.word, wake.word) &&
     supported[offset].word.slice(0, 4) === wake.word.slice(0, 4) &&
@@ -532,7 +539,7 @@ export function reconcile(words, hints, name = '', alias = '') {
     /^(how|where|what|when|why|who)$/.test(hintBody[0].word) &&
     body.length >= 2 &&
     hintBody.length === body.length + 1 &&
-    hintBody.every((w) => w.conf >= 0.9) &&
+    hintBody.every((w) => w.conf >= config.commandConfidence) &&
     Math.abs(hintBody[0].end - body[0].start) < 0.14 &&
     body.every(
       (w, i) =>
@@ -543,7 +550,8 @@ export function reconcile(words, hints, name = '', alias = '') {
     return [...supported.slice(0, n), hintBody[0], ...body]
   if (!aligned) return supported
   if (intent(text) !== null) return supported
-  if (hintBody.some((h) => h.conf < 0.78)) return supported
+  if (!hintBody.every((h) => h.conf >= config.commandConfidence))
+    return supported
   // Repair only a misheard verb. Preserve the spoken direction and noun.
   if (
     intent(candidate) !== null &&
@@ -555,7 +563,7 @@ export function reconcile(words, hints, name = '', alias = '') {
       (w, i) =>
         (!i || w.word === hintBody[i].word) &&
         Math.abs(w.end - hintBody[i].end) <= 0.16 &&
-        hintBody[i].conf >= 0.9,
+        hintBody[i].conf >= config.commandConfidence,
     )
   )
     return [...supported.slice(0, n), ...hintBody]
@@ -594,7 +602,7 @@ export function reconcile(words, hints, name = '', alias = '') {
         !body.every(
           (w, i) =>
             Math.abs(w.end - hintBody[i].end) < 0.235 &&
-            hintBody[i].conf > 0.94,
+            hintBody[i].conf >= config.commandConfidence,
         ))
     )
       return supported
@@ -625,7 +633,7 @@ export function recoverWake(words, hints, names) {
   const missingVerb =
     hints.length === n + words.length + 1 &&
     /^(turn|switch)$/.test(hints[n].word) &&
-    hints[n].conf >= 0.95 &&
+    hints[n].conf >= config.commandConfidence &&
     /^(on|off) (the )?(bulb|lights?)$/.test(phrase(words)) &&
     hints[n].start - hints[n - 1].end <= 0.25 &&
     hints[n].end - hints[n].start <= 0.55
@@ -633,7 +641,7 @@ export function recoverWake(words, hints, names) {
   if (hints.length !== offset + words.length) return words
   const prefix = hints.slice(0, n)
   const gap = words[0].start - hints[offset - 1].end
-  if (gap < -0.09 || gap > 0.35 || prefix.some((w) => w.conf < 0.9))
+  if (gap < -0.09 || gap > 0.35 || prefix.some((w) => !(w.conf >= 0.9)))
     return words
   const wake = phrase(prefix)
   if (
@@ -651,7 +659,7 @@ export function recoverWake(words, hints, names) {
     const peer = hints[i + offset]
     return (
       w.word === peer.word &&
-      peer.conf >= 0.85 &&
+      peer.conf >= config.commandConfidence &&
       Math.abs(peer.start - w.start) <= 0.15 &&
       Math.abs(peer.end - w.end) <= 0.15
     )
@@ -666,19 +674,21 @@ export function verifyPhrase(words, hints, check, names, pitched) {
   const n = wakePrefix(words, names, true)
   const body = words.slice(n)
   const other = check.slice(wakePrefix(check, names, true))
+  const raw = phrase(body),
+    target = phrase(other)
+  // Do not infer an edit from a weak alternative to the original words.
+  const minimum = action(target) ? 0.8 : config.commandConfidence
   if (
     !body.length ||
     !other.length ||
-    other.some((w) => w.word === '[unk]' || w.conf < 0.8)
+    other.some((w) => w.word === '[unk]' || !(w.conf >= minimum))
   )
     return words
-  const raw = phrase(body),
-    target = phrase(other)
   if (
     /^(type|typo|write|dictate)$/.test(raw) &&
     other[0].word === (raw === 'typo' ? 'type' : raw) &&
     intent(phrase(other.slice(1))) !== null &&
-    other.every((w) => w.conf >= 0.92) &&
+    other.every((w) => w.conf >= config.commandConfidence) &&
     Math.abs(body[0].start - other[0].start) < 0.15 &&
     Math.abs(body.at(-1).end - other.at(-1).end) < 0.36 &&
     phrase(hints.slice(1 - other.length)) === phrase(other.slice(1)) &&
@@ -714,7 +724,7 @@ export function verifyPhrase(words, hints, check, names, pitched) {
       .filter((w) => w.word !== '[unk]')
       .slice(-other.length + 1)
     if (
-      high &&
+      other.every((w) => w.conf >= config.commandConfidence) &&
       (body[0].word === other[0].word ||
         (body[0].word === 'typo' && other[0].word === 'type')) &&
       intent(literal) !== null &&
@@ -831,7 +841,11 @@ export function verifyPhrase(words, hints, check, names, pitched) {
   const vote = hints.slice(wakePrefix(hints, names, true))
   if (
     phrase(vote) !== target ||
-    vote.some((w, i) => w.conf < 0.85 || Math.abs(w.end - other[i].end) > 0.18)
+    vote.some(
+      (w, i) =>
+        w.conf < config.commandConfidence ||
+        Math.abs(w.end - other[i].end) > 0.18,
+    )
   )
     return words
   // Agreement from constrained grammars alone is insufficient.
@@ -865,7 +879,7 @@ export function recoverShort(words, hints, check, narrow, names) {
     body.some((w) => w.conf > 0.82) ||
     tail.length !== 2 ||
     intent(phrase(tail)) === null ||
-    !tail.every((w) => w.conf >= 0.9) ||
+    !tail.every((w) => w.conf >= config.commandConfidence) ||
     (body.length === 2 && Math.abs(tail[0].start - body[0].start) > 0.2) ||
     Math.abs(tail[1].end - body.at(-1).end) > 0.31 ||
     tail[1].end - tail[1].start < 0.13 ||
@@ -882,7 +896,7 @@ export function recoverShort(words, hints, check, narrow, names) {
     if (
       !prefix ||
       dev?.word !== tail[0].word ||
-      !(dev.conf >= 0.9) ||
+      !(dev.conf >= config.commandConfidence) ||
       Math.abs(dev.start - tail[0].start) > 0.16 ||
       seq
         .slice(prefix + 1)
@@ -900,7 +914,7 @@ export function shortConsensus(first, second, third) {
       phrase(seq) === phrase(first) &&
       seq.every(
         (w, i) =>
-          w.conf >= 0.93 &&
+          w.conf >= config.commandConfidence &&
           Math.abs(w.start - first[i].start) < 0.15 &&
           Math.abs(w.end - first[i].end) < 0.15,
       ),
@@ -920,6 +934,13 @@ export function actionConflict(words, other, names) {
   }
   const a = parse(words),
     b = parse(other)
+  if (
+    b?.kind === 'power' &&
+    other.some(
+      (w) => /^(on|off)$/.test(w.word) && w.conf < config.commandConfidence,
+    )
+  )
+    return false
   return !!(
     a &&
     b &&
@@ -938,7 +959,7 @@ export function verifyNamedPhrase(words, hints, check, narrow, names) {
     ![hints, check, narrow].every(
       (seq) =>
         seq[0]?.word === name &&
-        seq[0].conf >= 0.9 &&
+        seq[0].conf >= config.wakeConfidence &&
         Math.abs(seq[0].start - words[0].start) < 0.16 &&
         Math.abs(seq[0].end - check[0].end) < 0.16,
     )
@@ -960,7 +981,7 @@ export function verifyNamedPhrase(words, hints, check, narrow, names) {
     return (
       tail.length === 2 &&
       intent(phrase(tail)) !== null &&
-      tail.every((w) => w.conf >= 0.85) &&
+      tail.every((w) => w.conf >= config.commandConfidence) &&
       Math.abs(tail[1].end - words.at(-1).end) <= 0.21 &&
       Math.abs(tail[0].start - body[0].start) <= 0.18
     )
@@ -974,7 +995,11 @@ export function verifyNamedPhrase(words, hints, check, narrow, names) {
       passes.some(
         (seq) =>
           blocked(
-            seq.filter((w) => !/^(on|off)$/.test(w.word) || w.conf >= 0.6),
+            seq.filter(
+              (w) =>
+                !/^(on|off)$/.test(w.word) ||
+                w.conf >= config.commandConfidence,
+            ),
             tail,
           ) ||
           /\b(type|write|dictate|delete|clear|replace)\b/.test(phrase(seq)),
@@ -987,7 +1012,10 @@ export function verifyNamedPhrase(words, hints, check, narrow, names) {
         seq[1].conf >= 0.45 &&
         Math.abs(seq[1].start - tail[0].start) <= 0.17,
     )
-    if (nouns.filter((seq) => seq[1].conf >= 0.85).length < 2) return null
+    if (
+      nouns.filter((seq) => seq[1].conf >= config.commandConfidence).length < 2
+    )
+      return null
     // An isolated direction needs all three nouns plus an aligned,
     // acoustically plausible wake. Never promote a weak direction.
     const plausible =
@@ -1020,7 +1048,7 @@ export function verifyNamedPhrase(words, hints, check, narrow, names) {
           (v) =>
             v.word === w.word &&
             Math.abs(v.end - w.end) < 0.12 &&
-            v.conf >= 0.85,
+            v.conf >= config.commandConfidence,
         ),
     ).length < (split ? 3 : 2)
   )

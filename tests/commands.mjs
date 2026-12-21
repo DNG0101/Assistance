@@ -607,3 +607,60 @@ test('two agreed directions survive an unknown device token on the other pass', 
     null,
   )
 })
+
+const atConfidence = (text, conf, start = 0) =>
+  tokens(text, start).map((w) => ({ ...w, conf }))
+for (const conf of [0.499, 0.5, 0.501, 0.51, 0.75, 1]) {
+  for (const dir of ['on', 'off']) {
+    const accepted = conf >= 0.5
+    const command = 'raju bulb ' + dir
+    test('explicit and repaired ' + command + ' at ' + conf, () => {
+      const named = atConfidence(command, conf)
+      const d = device('Raju')
+      d.session.final(named, { verifiedOnly: true })
+      assert.deepEqual(d.commands, accepted ? [dir === 'on'] : [])
+      const repaired = verifyNamedPhrase(
+        tokens('roger male body'),
+        named,
+        named,
+        named,
+        [['raju']],
+      )
+      assert.equal(repaired, accepted ? named : null)
+      const short = named.slice(1)
+      assert.equal(shortConsensus(short, short, short), accepted ? short : null)
+    })
+    test('secondary polarity at ' + conf + ' for ' + command, () => {
+      const primary = tokens(command)
+      const other = tokens('raju bulb ' + (dir === 'on' ? 'off' : 'on'))
+      other[2].conf = conf
+      assert.equal(blocked(primary, other), accepted)
+      assert.equal(actionConflict(primary, other, [['raju']]), accepted)
+      assert.equal(
+        blocked(primary, atConfidence('do not ' + command, conf)),
+        true,
+      )
+    })
+    test('aligned short ' + dir + ' at ' + conf, () => {
+      const words = tokens('alexa mo ma')
+      words.slice(1).forEach((w) => (w.conf = 0.7))
+      const h = atConfidence('alexa bulb', conf)
+      const result = recoverShort(
+        words,
+        h,
+        h,
+        atConfidence('bulb ' + dir, conf, 0.3),
+        [['alexa']],
+      )
+      assert.equal(result.at(-1).word, accepted ? dir : 'ma')
+    })
+  }
+  test('Raju dictation at ' + conf, () => {
+    const d = device('Raju')
+    const note = 'raju what are you doing'
+    const words = atConfidence(note, conf)
+    words[0].conf = 1
+    d.session.final(words, { verifiedOnly: true, includeName: true })
+    assert.equal(d.notes.value, conf >= 0.5 ? note : '')
+  })
+}
