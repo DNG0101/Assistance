@@ -7,6 +7,8 @@ const separator=/^(and|then|but|also|afterwards)$/
 const unsafe=/^(no|not|never|dont|cannot|cant|wont|without|if|why|how|what|said|say|type|write|dictate|instead|मत|नहीं|వద్దు|చేయవద్దు|చేయకండి)$/
 const good=c=>Number.isFinite(c)&&c>=config.commandConfidence
 const phrase=words=>words.map(w=>w.word).join(' ')
+const contiguous=words=>words.every((w,i)=>!i||w.start-words[i-1].end<=config.commandTailSeconds)
+const incomplete=words=>words.length>0&&words.length<=8&&words.every(w=>good(w.conf))&&/^(?:do not|dont|never|(?:(?:please|kindly|turn|switch|power|put|the|my|do not|dont|never) )*(?:bulb|bulbs|light|lights|lamp|lamps|light bulb)|(?:turn|switch|power|put)(?: (?:on|off|the|my))?|లైట్|బల్బ్|బల్బు|దీపం|लाइट|बल्ब|बत्ती)$/.test(normalizeSpeech(phrase(words)))
 export function firstPower(words){
   for(let i=0;i<words.length;i++){
     for(let n=Math.min(8,words.length-i);n>=2;n--){
@@ -33,16 +35,21 @@ export function timedSpeech(raw,confidence,start,end){
 export class WakeSession{
   constructor(name,emit){
     this.names=[normalize(name).split(' ').filter(Boolean)].filter(n=>n.length)
+    if(this.names[0]?.length===1&&/^[a-z]{3,}ju$/.test(this.names[0][0]))this.names.push([this.names[0][0].slice(0,-1)+'oo'])
     this.emit=emit
-    this.deadline=this.wakeEnd=this.lastEnd=this.confirmUntil=-Infinity
+    this.deadline=this.baseDeadline=this.hardDeadline=this.activityUntil=this.wakeEnd=this.lastEnd=this.confirmUntil=-Infinity
     this.pending=[]
     this.state='UNINITIALIZED'
     this.set('STANDBY')
   }
   set(state,data){if(this.state!==state||data!==undefined)this.emit(this.state=state,data)}
-  remaining(now){return Math.max(0,this.deadline-now)}
+  remaining(now){return Math.max(0,Math.max(this.deadline,this.activityUntil)-now)}
+  speech(now,onset=now){
+    if(Number.isFinite(this.baseDeadline)&&onset>=this.wakeEnd&&onset<=this.baseDeadline&&now<=this.hardDeadline)
+      this.activityUntil=Math.min(this.hardDeadline,now+config.commandTailSeconds)
+  }
   tick(now){if(!this.remaining(now))this.set('STANDBY')}
-  close(){this.deadline=this.wakeEnd=-Infinity;this.pending=[];this.set('STANDBY')}
+  close(){this.deadline=this.baseDeadline=this.hardDeadline=this.activityUntil=this.wakeEnd=-Infinity;this.pending=[];this.set('STANDBY')}
   final(words,options={}){
     if(!words?.length||words.some(w=>!Number.isFinite(w.start)||!Number.isFinite(w.end)||w.end<w.start))return 'Invalid recognition'
     const end=words.at(-1).end
@@ -53,17 +60,19 @@ export class WakeSession{
     const count=wakePrefix(fresh,this.names,true)
     if(count){
       this.wakeEnd=fresh[count-1].end
-      this.deadline=this.wakeEnd+config.commandWindowSeconds
+      this.baseDeadline=this.deadline=this.wakeEnd+config.commandWindowSeconds
+      this.hardDeadline=this.wakeEnd+config.commandMaxSeconds
+      this.activityUntil=-Infinity
       this.pending=[]
       this.set('ACTIVE_LISTENING')
     }
-    const body=fresh.slice(count).filter(w=>w.start>=this.wakeEnd-0.001&&w.end<=this.deadline+0.001)
+    const body=fresh.slice(count).filter(w=>w.start>=this.wakeEnd-0.001&&w.start<=this.hardDeadline+0.001)
     if(!body.length){
-      if(count)return 'Say one command within 3 seconds'
+      if(count)return 'Start a command within 4 seconds'
       if(fresh[0].start>=this.deadline)this.close()
       return 'Waiting for wake name'
     }
-    if(!Number.isFinite(this.deadline)||body[0].start>=this.deadline)return 'Waiting for wake name'
+    if(!Number.isFinite(this.baseDeadline)||body[0].start>this.deadline+0.001){this.close();return 'Waiting for wake name'}
     const text=phrase(body)
     const literal=options.literalOnly?text:/^(type|write|dictate) (.+)$/.exec(text)?.[2]
     const edit=literal?null:action(text)
@@ -71,8 +80,10 @@ export class WakeSession{
     // arbitrary previous utterance. A new wake always clears this buffer.
     const prior=this.pending
     this.pending=[]
-    const combined=prior.length&&body[0].start-prior.at(-1).end<=0.7?[...prior,...body]:body
+    const combined=prior.length&&body[0].start-prior.at(-1).end<=config.commandTailSeconds?[...prior,...body]:body
     let selected=literal||edit?null:firstPower(combined)
+    const eligible=(start,finish,seq)=>start<=this.baseDeadline+0.001&&finish<=this.hardDeadline+0.001&&contiguous(seq)
+    if(selected&&!eligible(selected.start,selected.end,combined.slice(selected.index,selected.index+selected.length)))selected=null
     if(selected&&options.alternatives?.some(alt=>{
       if(!good(alt.confidence))return false
       const seq=timedSpeech(alt.text,alt.confidence,fresh[0].start,end)
@@ -83,14 +94,14 @@ export class WakeSession{
     if(selected&&options.blocked&&!options.orderedEvidence)return 'Conflicting command ignored'
     if(selected){
       this.confirmUntil=-Infinity
-      this.deadline=this.wakeEnd=-Infinity;this.pending=[]
+      this.deadline=this.baseDeadline=this.hardDeadline=this.activityUntil=this.wakeEnd=-Infinity;this.pending=[]
       this.set('COMMAND_EXECUTED',selected.power)
       this.set('STANDBY')
       return (selected.power?'Bulb ON':'Bulb OFF')+' · Say the name again'
     }
-    if(edit&&!options.blocked&&body.every(w=>good(w.conf))){
+    if(edit&&!options.blocked&&body.every(w=>good(w.conf))&&eligible(body[0].start,body.at(-1).end,body)){
       const confirmed=body[0].start<this.confirmUntil
-      this.deadline=this.wakeEnd=-Infinity;this.pending=[]
+      this.deadline=this.baseDeadline=this.hardDeadline=this.activityUntil=this.wakeEnd=-Infinity;this.pending=[]
       if(edit.kind==='clear'){this.confirmUntil=end+config.commandWindowSeconds;edit.kind='prompt'}
       else if(edit.kind==='confirm'){
         if(!confirmed){this.set('STANDBY');return 'Nothing to confirm'}
@@ -100,13 +111,19 @@ export class WakeSession{
       this.set('STANDBY')
       return 'Voice action complete · Say the name again'
     }
-    if(literal&&body.every(w=>good(w.conf))){
-      this.deadline=this.wakeEnd=-Infinity;this.pending=[]
+    if(literal&&body.every(w=>good(w.conf))&&eligible(body[0].start,body.at(-1).end,body)){
+      this.deadline=this.baseDeadline=this.hardDeadline=this.activityUntil=this.wakeEnd=-Infinity;this.pending=[]
       this.set('TRANSCRIBING',literal);this.set('STANDBY')
       return 'Added to notes · Say the name again'
     }
-    // Hold only a plausible incomplete device phrase or negation.
-    if(combined.length<=8&&/^(?:(?:please |kindly |do not |dont |never |turn |switch |power |the |my )*(?:bulb|light|lamp)?|do not|dont|never)$/.test(normalizeSpeech(phrase(combined))))this.pending=combined
+    if(incomplete(combined)&&eligible(combined[0].start,combined.at(-1).end,combined)){
+      this.pending=combined
+      this.deadline=Math.max(this.baseDeadline,Math.min(this.hardDeadline,combined.at(-1).end+config.commandTailSeconds))
+      this.set('ACTIVE_LISTENING')
+      return 'Command started · finish your instruction'
+    }
+    this.deadline=this.baseDeadline
+    if(body.at(-1).end>this.baseDeadline)this.close()
     return 'Listening for bulb on or bulb off'
   }
 }

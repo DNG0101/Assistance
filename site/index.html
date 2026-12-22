@@ -37,7 +37,7 @@
         </svg>
         <h1>What would you like to call your assistant?</h1>
         <p>
-          Say “Raju”, then one instruction within 3 seconds. The first bulb
+          Say “Raju”, then one instruction within 4 seconds. The first bulb
           command wins; say the name again for the next action.
         </p>
         <label for="name">Assistant name</label>
@@ -109,7 +109,7 @@
               <option value="te-IN">Telugu</option>
               <option value="hi-IN">Hindi</option>
             </select>
-            <p>All engines require the assistant name and one action within 3 seconds. If on-device speech is unavailable, local Whisper then Vosk are tried. No voice enrollment.</p>
+            <p>All engines require the assistant name and one action within 4 seconds. If on-device speech is unavailable, local Whisper then Vosk are tried. No voice enrollment.</p>
             <p id="help"></p>
             <small id="engineStatus" role="status"></small>
             <meter
@@ -261,8 +261,8 @@
           <details id="commands">
             <summary>Voice commands</summary>
             <p>
-              Say the assistant name, then one action within 3 seconds.
-              After an action or timeout, say the name again. The first valid
+              Say the assistant name, then one action within 4 seconds.
+              A command started in time may finish after 4 seconds. After an action or timeout, say the name again. The first valid
               bulb instruction wins. Use “type” or Text only for dictation.
             </p>
             <p>

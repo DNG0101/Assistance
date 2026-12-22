@@ -7,7 +7,10 @@ pack is unavailable, the application tries local Whisper, then offline Vosk.
 Remote browser speech is opt-in. All engines use pretrained recognition; no
 voice training is required.
 
-Say your assistant name, then one instruction within 3 seconds. The first valid
+Say your assistant name, then begin one instruction within 4 seconds.
+A recognized partial command may continue for 1.2 seconds after its last word,
+with a hard limit of 8 seconds after wake. Audio activity extends the display
+only; unrelated speech does not authorize a late-starting action. The first valid
 bulb command in spoken order wins, even if the utterance contains both ON and
 OFF. No further action is accepted until a fresh wake name. Unrelated speech
 does not extend the window. Decoder results use audio capture times when

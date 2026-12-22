@@ -70,7 +70,7 @@ function show(state, detail = '') {
       MODEL_LOADING: 'Keep this tab open. Tap the microphone to stop.',
       PERMISSION_REQUIRED: 'Use your browser’s permission prompt.',
     }[state] ||
-    'Say the name, then one command within 3 seconds.'
+    'Say the name, then one command within 4 seconds.'
 }
 function setup(edit = false) {
   $('setup').hidden = !!name && !edit
@@ -179,7 +179,7 @@ function execute(run, command) {
   switch (kind) {
     case 'prompt':
       clearSnapshot = box.value
-      return 'Say the name and “confirm clear” within 3 seconds.'
+      return 'Say the name and “confirm clear” within 4 seconds.'
     case 'clear':
       if (clearSnapshot !== box.value) return 'Transcript changed. Ask again.'
       clearSnapshot = null
@@ -311,11 +311,12 @@ function listen(run, fail) {
           ' s'
       }
       if (run.reading) return
+      if(info.speech){
+        if(run.voiceStart==null)run.voiceStart=now
+        run.lastVoice=now
+        run.session.speech(now,run.voiceStart)
+      }else if(now-(run.lastVoice??-Infinity)>.6)run.voiceStart=null
       const left = run.session.remaining(now)
-      if (now < run.pending) {
-        $('count').textContent = 'Hearing speech…'
-        return
-      }
       run.session.tick(now)
       if (!left && run.partial && now - (run.lastPartialAt ?? 0) > 3) {
         run.partial = ''
@@ -455,7 +456,7 @@ function listen(run, fail) {
         return
       run.partial = partial
       run.lastPartialAt = run.now
-      if (run.session.remaining(t) || run.pending >= t) run.pending = t + 2
+      if (run.session.remaining(t))run.session.speech(t,run.voiceStart??t)
       // Immediate feedback is provisional: only final words can activate
       // the session or change the bulb/notes.
       if (run.session.state === 'STANDBY') {
@@ -511,7 +512,7 @@ function startNative() {
     if(current!==run || run.reading)return
     run.now=clock()
     $('result').textContent=(final?'Heard: ':'Hearing: ')+raw
-    if(!final){$('help').textContent='Hearing: '+raw;return}
+    if(!final){run.session.speech(run.now,speechStart??run.now);$('help').textContent='Hearing: '+raw;return}
     if(run.now<run.cutoff)return
     // Browser speech exposes endpoints, not exact word timestamps.
     const end=Math.max(speechEnd??run.now,run.session.lastEnd+0.01)
@@ -530,8 +531,8 @@ function startNative() {
             if(!run.session.remaining(clock()))show('STANDBY')
             $('monitor').textContent=(local?'On-device':'Browser')+' speech · '+speechLang
           }else {
-            if(state==='hearing'){speechStart=clock();speechEnd=null}
-            if(state==='processing')speechEnd=clock()
+            if(state==='hearing'){speechStart=clock();speechEnd=null;run.session.speech(speechStart,speechStart)}
+            if(state==='processing'){speechEnd=clock();run.session.speech(speechEnd,speechStart??speechEnd)}
             $('help').textContent=state==='reconnecting'?'Reconnecting speech service…':state==='processing'?'Recognizing speech…':'Hearing speech…'
           }
         },onFailure:fallback})
@@ -542,6 +543,7 @@ function startNative() {
   run.nativeTick=setInterval(()=>{
     if(current!==run)return
     run.now=clock()
+    if(speechStart!==null&&speechEnd===null)run.session.speech(run.now,speechStart)
     run.session.tick(run.now)
     $('count').textContent=run.session.remaining(run.now)?Math.ceil(run.session.remaining(run.now))+' s':''
   },100)
@@ -706,6 +708,11 @@ async function start(_unused = false, fallback = false) {
           if(current!==run)return
           run.now=now
           $('level').value=level
+          if(info.speech){
+            if(run.voiceStart==null)run.voiceStart=now
+            run.lastVoice=now
+            run.session.speech(now,run.voiceStart)
+          }else if(now-(run.lastVoice??-Infinity)>.6)run.voiceStart=null
           run.session.tick(now)
           $('count').textContent=run.session.remaining(now)?Math.ceil(run.session.remaining(now))+' s':''
           $('monitor').textContent=run.input+' · Whisper AI ('+run.whisperOptions.label+') · '+(info.speech?'Speech detected':'Listening')
