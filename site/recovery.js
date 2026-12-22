@@ -6,8 +6,7 @@ export function nextEngine(engine, reason) {
   if (engine === 'whisper') return 'offline'
   return null
 }
-export function resolveEngine(mode, recovery=false, personal=false) {
-  if (personal) return 'personal'
+export function resolveEngine(mode, recovery=false) {
   if (recovery === 'whisper') return 'whisper'
   if (recovery === true || recovery === 'offline') return 'offline'
   return mode === 'auto' ? 'whisper' : mode

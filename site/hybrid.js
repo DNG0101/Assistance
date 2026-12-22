@@ -216,8 +216,6 @@ export function orderedFinals(run, accept, progress) {
         let result = null
         if (
           run.reviewAudio &&
-          !run.training &&
-          !run.learning &&
           queue.length < 2 &&
           needsReview(words, session.names, session.remaining(words[0].start))
         ) {
@@ -248,39 +246,3 @@ export function orderedFinals(run, accept, progress) {
   }
 }
 
-import { classify, distance } from './acoustic.js'
-// Three negative examples keep ordinary named questions out of the
-// two lighting classes. Never act on a contradiction or literal request.
-export function personalCommand(profile, sample, passes, alternative = '') {
-  const power = classify(profile, sample)
-  if (power === null) return null
-  const cost = (refs) =>
-    refs.map((r) => distance(r, sample)).sort((a, b) => a - b)[1]
-  const best = cost(power ? profile.on : profile.off)
-  if (best > 0.27 || cost(profile.other) < best + 0.06) return null
-  const all = passes.map(phrase).concat(normalize(alternative))
-  const opposite = power ? /\boff\b/ : /\bon\b/
-  if (
-    all.some(
-      (s) =>
-        opposite.test(s) ||
-        textCommand.test(s) ||
-        action(s) ||
-        /\b(do|not|no|dont|don't|never|stop|cancel|why|what|how|said|say|if|without)\b/.test(
-          s,
-        ),
-    )
-  )
-    return null
-  if (
-    !passes.some((seq) =>
-      seq.some(
-        (w) =>
-          w.conf >= config.commandConfidence &&
-          /^(bulb|lights?|on|off)$/.test(w.word),
-      ),
-    )
-  )
-    return null
-  return power
-}

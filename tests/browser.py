@@ -104,55 +104,9 @@ with sync_playwright() as p:
     page.click("#audio summary")
     assert page.locator("#device").count() == 1
     assert page.evaluate("document.body.scrollWidth<=innerWidth")
-    page.click("#teach")
-
-    def capture(word, count):
-        # Wait for the actual capture before switching command classes.
-        for attempt in range(count):
-            page.evaluate(f"play('../.cache/{word}.wav')")
-            expected = attempt + 1 + (3 if word == "Bulb-off" else 0)
-            final = expected == (3 if word == "Alexa" else 6)
-            if final:
-                page.wait_for_selector("#storeVoice", timeout=6000)
-            else:
-                expect(page.locator("#heard")).to_contain_text(
-                    f"{expected} of ", timeout=6000
-                )
-            page.wait_for_timeout(550)
-            print("Enrollment", page.inner_text("#heard"))
-
-    capture("Alexa", 3)
-    page.locator("#storeVoice").click(timeout=8000)
-    page.evaluate("play('../.cache/Alexa.wav')")
-    page.wait_for_timeout(2000)
-    assert page.is_visible("#forgetVoice")
-    page.click("#teachBulb")
-    capture("Bulb-on", 3)
-    capture("Bulb-off", 3)
-    page.locator("#storeVoice").click(timeout=8000)
-    assert page.is_visible("#forgetBulb")
-    page.locator("#personalMode").check()
-    page.evaluate("play('../.cache/Bulb-off.wav')")
-    expect(page.locator("#power")).to_have_text("OFF", timeout=8000)
-    page.wait_for_timeout(700)
-    page.evaluate("play('../.cache/Bulb-on.wav')")
-    expect(page.locator("#power")).to_have_text("ON", timeout=8000)
-    page.click("#mic")
-    page.route("**/*.tar.gz*", lambda route: route.abort())
-    page.route("**/vosk.js", lambda route: route.abort())
-    page.click("#mic")
-    expect(page.locator("#notice")).to_contain_text("Lightweight bulb mode")
-    page.evaluate("play('../.cache/Bulb-off.wav')")
-    expect(page.locator("#power")).to_have_text("OFF", timeout=8000)
-    page.wait_for_timeout(700)
-    page.evaluate("play('../.cache/Bulb-on.wav')")
-    expect(page.locator("#power")).to_have_text("ON", timeout=8000)
-    page.unroute("**/*.tar.gz*")
-    page.unroute("**/vosk.js")
-    page.locator("#personalMode").uncheck()
-    page.wait_for_selector("body[data-state=STANDBY],body[data-state=ERROR_RECOVERY]")
-    assert page.get_attribute("body","data-state") == "STANDBY", page.inner_text("#help")
-    # A same-turn restart must wait for the old microphone lock to release.
+    # No enrollment controls or voice samples are needed on any start.
+    assert page.locator("#teach,#teachNamed,#teachBulb,#quickBulb,#personalMode,#patternOnly,#storeVoice").count() == 0
+    # Same-turn restart must wait for the old microphone lock to release.
     page.evaluate("""() => {
       const mic = document.getElementById('mic')
       mic.click()
@@ -160,11 +114,28 @@ with sync_playwright() as p:
     }""")
     page.wait_for_selector("body[data-state=STANDBY],body[data-state=ERROR_RECOVERY]")
     assert page.get_attribute("body","data-state") == "STANDBY", page.inner_text("#help")
-    page.click("#forgetVoice")
-    page.click("#forgetBulb")
-    assert page.evaluate(
-        "!JSON.parse(localStorage.getItem('assistance:/dist/')).controls"
-    )
+    # Simulate upgrading a previously enrolled installation.
+    page.click("#mic")
+    page.evaluate("""() => {
+      const key='assistance:/dist/'
+      const prefs=JSON.parse(localStorage.getItem(key))
+      Object.assign(prefs,{profile:[[1]],controls:{on:[[1]],off:[[2]]},
+        named:{on:[[1]],off:[[2]],other:[[3]]},personalMode:true,alias:'wrongname'})
+      localStorage.setItem(key,JSON.stringify(prefs))
+    }""")
+    page.reload()
+    assert page.input_value("#name") == "Alexa"
+    assert page.evaluate("""() => {
+      const prefs=JSON.parse(localStorage.getItem('assistance:/dist/'))
+      return ['profile','controls','named','personalMode','alias'].every(key=>!(key in prefs))
+    }""")
+    page.click(".primary")
+    page.wait_for_selector("body[data-state=STANDBY]")
+    page.evaluate("play('../.cache/command.wav')")
+    expect(page.locator("#power")).to_have_text("ON",timeout=90000)
+    assert page.locator("#teach,#teachNamed,#teachBulb,#quickBulb,#personalMode,#patternOnly,#storeVoice").count() == 0
+    print("No enrollment UI; legacy voice data migrated; immediate pretrained recognition: PASS",flush=True)
+    page.click("#audio summary")
     page.click("#audio summary")
     page.fill("#text", "Editable")
     page.click("#clear")

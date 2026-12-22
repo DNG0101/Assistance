@@ -49,7 +49,7 @@
           autocomplete="off"
           spellcheck="false"
         />
-        <label for="setupEngine">Speech engine (no training required)</label>
+        <label for="setupEngine">Speech engine</label>
         <select id="setupEngine">
           <option value="browser">Browser Web Speech API</option>
           <option value="device">Browser on-device speech (if available)</option>
@@ -65,7 +65,7 @@
           Save and Continue <span aria-hidden="true">→</span>
         </button>
         <small
-          >Next, allow microphone access. No voice training is necessary.
+          >Next, allow microphone access and start speaking immediately.
           Offline Vosk requires a model download.</small
         >
         <button type="button" id="cancel" hidden>Cancel</button>
@@ -120,17 +120,6 @@
               value="0"
             ></meter>
             <output id="count"></output>
-            <div class="actions">
-              <button id="test" hidden>Test my wake word</button>
-              <button id="teachNamed" hidden>Teach full commands</button>
-              <button id="teach" hidden>Teach my voice</button>
-            </div>
-            <div id="training" hidden>
-              <p id="heard"></p>
-              <button id="accept" hidden>Use this pronunciation</button>
-              <button id="storeVoice" hidden>Save voice pattern</button>
-              <button id="finish">Done</button>
-            </div>
           </article>
           <article class="lamp">
             <svg viewBox="0 0 160 200" width="145" aria-hidden="true">
@@ -202,17 +191,10 @@
             <h2>Bulb <output id="power">OFF</output></h2>
             <p id="lampInfo">Say “turn on the light”</p>
             <div class="actions">
-              <button id="quickBulb">Quick voice setup</button>
               <button id="manualOn">Test ON</button>
               <button id="manualOff">Test OFF</button>
             </div>
-            <p>Quick voice setup works without downloading the speech model.
-              Test ON/OFF checks the bulb separately from recognition.</p>
-            <label class="option"><input type="checkbox" id="personalMode" disabled />
-              Personal bulb mode (trained voice)</label>
-            <p>Teach bulb on/off in the audio test below. In personal mode,
-              say either trained command alone; no wake name is needed.
-              Other voice commands and dictation are paused.</p>
+            <p>Manual ON/OFF checks the bulb independently of voice recognition.</p>
           </article>
         </div>
         <details id="audio">
@@ -235,16 +217,7 @@
             commands</label
           >
           <p>
-            Changing a setting restarts an active microphone. The Indian model
-            may need a separately taught wake name.
-          </p>
-          <label class="option"
-            ><input type="checkbox" id="patternOnly" disabled /> Require trained
-            wake pattern</label
-          >
-          <p>
-            Teach your voice first. Say the name alone, wait for Listening, then
-            speak. This filters wake sounds and cannot verify identity.
+            Changing a setting restarts an active microphone. All models are pretrained; no voice samples are needed.
           </p>
           <p>
             Minimum confidence is 50% for the name, bulb commands and dictation.
@@ -258,10 +231,6 @@
             While this panel is open, the last phrase heard is shown here, even
             in standby. Close to clear.
           </p>
-          <button id="teachBulb" hidden>Teach bulb on and off</button>
-          <button id="forgetNamed" hidden>Delete full command patterns</button>
-          <button id="forgetBulb" hidden>Delete bulb patterns</button>
-          <button id="forgetVoice" hidden>Delete voice pattern</button>
         </details>
         <article class="notes">
           <div class="top">

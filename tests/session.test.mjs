@@ -624,7 +624,7 @@ test('recovery never loops or sends local audio to the browser service',()=>{
   assert.equal(resolveEngine('auto'),'whisper')
   assert.equal(resolveEngine('browser','whisper'),'whisper')
   assert.equal(resolveEngine('browser','offline'),'offline')
-  assert.equal(resolveEngine('whisper',false,true),'personal')
+  assert.equal(resolveEngine('whisper',false),'whisper')
 })
 test('Indian language command forms are complete, with no opposite-direction guesses',()=>{
   for(const phrase of ['लाइट चालू करो','बत्ती जला दो','light chalu karo','light veyyi','లైట్ వేయండి'])
@@ -661,7 +661,7 @@ test('mixed-language power commands preserve exact direction',()=>{
   assert.equal(nlpPower('लाइट को बंद मत करो'),null)
 })
 
-import { AudioWindow, needsReview, review, personalCommand, orderedFinals } from '../site/hybrid.js'
+import { AudioWindow, needsReview, review, orderedFinals } from '../site/hybrid.js'
 
 const spoken = (s, conf=.85) => s.split(' ').map((word,i)=>({word,conf,start:i*.3,end:i*.3+.25}))
 const wakeNames = [['raju']]
@@ -689,17 +689,6 @@ test('Audio history is bounded, copied, gap checked and erasable',()=>{
   assert.equal(audio.read(26.8,27.2),null)
   audio.clear()
   assert.equal(audio.read(20,21),null)
-})
-test('Full phrase training rejects ordinary questions, opposite and negative evidence',()=>{
-  const sample=n=>Array.from({length:30},()=>Array(16).fill(n))
-  const refs=n=>Array(3).fill(sample(n))
-  const profile={on:refs(10),off:refs(-10),other:refs(30)}
-  const check=(n,text)=>personalCommand(profile,sample(n),[spoken(text)])
-  assert.equal(check(10,'raju bulb on'),true)
-  assert.equal(check(-10,'raju bulb off'),false)
-  assert.equal(check(30,'raju bulb off'),null)
-  for(const text of ['raju bulb off','raju do not turn on the light','raju what are you doing','raju type bulb on'])
-    assert.equal(check(10,text),null)
 })
 test('Stopping recognition discards a pending second pass',async()=>{
   let finish

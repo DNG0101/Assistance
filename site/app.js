@@ -1,6 +1,5 @@
-import {openWhisper,orderedFinals,review,personalCommand} from './hybrid.js'
+import {openWhisper,orderedFinals,review} from './hybrid.js'
 import { Notes, colors } from './actions.js'
-import { distance, matches, classify, validProfile, commandScores } from './acoustic.js'
 import { config } from './config.js'
 import { cleanName, normalize, Session, wakePrefix } from './session.js'
 import { load, connect, reconcile, actionConflict, blocked } from './engine.js'
@@ -11,30 +10,22 @@ import { nextEngine, resolveEngine } from './recovery.js'
 
 const $ = (id) => document.getElementById(id)
 const key = 'assistance:' + location.pathname.replace(/index\.html$/, '')
-let enhanced=false, named=null, controls = null,
-  profile = [],
+let enhanced=false,
   device = '',
   accent = 'english',
   pitch = true,
-  personalMode = false,
   speechMode = 'offline',
   speechLang = 'en-IN'
+const alias = '' // only the user-entered name is used; no enrollment alias
 let name = '',
-  alias = '',
   current = null
 try {
   const saved = JSON.parse(localStorage.getItem(key))
   name = cleanName(saved?.name || '')
-  alias = normalize(saved?.alias || '')
   device = typeof saved?.device === 'string' ? saved.device : ''
   accent = saved?.accent === 'india' ? 'india' : 'english'
   enhanced=saved?.enhanced===true
-  if(validProfile(saved?.named?.on)&&validProfile(saved?.named?.off)&&validProfile(saved?.named?.other))named=saved.named
   pitch = saved?.pitch !== false
-  if (validProfile(saved?.profile)) profile = saved.profile
-  if (validProfile(saved?.controls?.on) && validProfile(saved?.controls?.off))
-    controls = saved.controls
-  personalMode = !!controls && saved?.personalMode === true
   if (saved) speechMode = ['browser','device','offline','whisper','auto'].includes(saved.speechMode) ? saved.speechMode : 'offline'
   if (['en-IN','en-US','en-GB','te-IN','hi-IN'].includes(saved?.speechLang)) speechLang=saved.speechLang
 } catch {}
@@ -45,13 +36,10 @@ function save() {
         key,
         JSON.stringify({
           name,
-          alias,
-          profile, enhanced,named,
+          enhanced,
           accent,
           device,
           pitch,
-          controls,
-          personalMode,
           speechMode,
           speechLang,
         }),
@@ -62,6 +50,8 @@ function save() {
       'Browser storage unavailable. Preferences may not persist.'
   }
 }
+// Rewrite existing preferences without obsolete voice samples or trained aliases.
+if (name) save()
 const labels = {
   PERMISSION_REQUIRED: 'Allow microphone access',
   MODEL_LOADING: 'Preparing local speech…',
@@ -77,22 +67,14 @@ function show(state, detail = '') {
   document.body.dataset.state = state
   $('status').textContent =
     state === 'STANDBY'
-      ? personalMode
-        ? 'Listening for your bulb commands'
-        : $('patternOnly').checked
-        ? 'Say “' + name + '” alone'
-        : 'Waiting for “' + name + '”'
+      ? 'Waiting for “' + name + '”'
       : labels[state] || 'Listening'
   $('help').textContent =
     detail ||
     {
-      STANDBY: personalMode
-        ? 'Say “bulb on” or “bulb off” alone, then pause.'
-        : $('patternOnly').checked
-        ? 'Pause until Listening appears.'
-        : $('literalOnly').checked
-          ? 'Text only · Say the name, then your words.'
-          : 'Try “' + name + ', turn on the light”',
+      STANDBY: $('literalOnly').checked
+        ? 'Text only · Say the name, then your words.'
+        : 'Try “' + name + ', turn on the light”',
       MICROPHONE_DISABLED: 'Tap the microphone to begin.',
       MODEL_LOADING: 'Keep this tab open. Tap the microphone to stop.',
       PERMISSION_REQUIRED: 'Use your browser’s permission prompt.',
@@ -105,7 +87,6 @@ function setup(edit = false) {
   $('cancel').hidden = !name
   $('name').value = name
   $('enhanced').checked=enhanced
-  $('forgetNamed').hidden=!named
   $('accent').value = accent
   $('pitch').checked = pitch
   $('setupEngine').value = speechMode
@@ -113,12 +94,6 @@ function setup(edit = false) {
   $('setupEngine').onchange()
   $('speechEngine').value = speechMode
   $('speechLang').value = speechLang
-  $('forgetBulb').hidden = !controls
-  $('personalMode').disabled = !controls
-  $('personalMode').checked = personalMode && !!controls
-  $('forgetVoice').hidden = !profile.length
-  $('patternOnly').disabled = !profile.length
-  if (!profile.length) $('patternOnly').checked = false
   $('title').textContent = name
   $('invalid').textContent = ''
   show($('setup').hidden ? 'MICROPHONE_DISABLED' : 'SETUP_REQUIRED')
@@ -139,12 +114,9 @@ function stop(message = '') {
     run.ctx?.close().catch(() => {})
     run.release?.()
   }
-  $('test').hidden = $('training').hidden = $('teach').hidden = true
-  $('teachNamed').hidden = $('teachBulb').hidden = true
   $('engineStatus').textContent=''
   $('monitor').textContent = 'Microphone stopped.'
   $('result').textContent = ''
-  $('heard').textContent = ''
   $('mic').setAttribute('aria-label', 'Start microphone')
   $('mic').setAttribute('aria-pressed', 'false')
   $('level').value = 0
@@ -313,130 +285,9 @@ function session(run) {
     alias,
   )
 }
-function training(run, words) {
-  const heard = words.map((w) => w.word).join(' ')
-  $('heard').textContent = 'Heard “' + heard + '”. '
-  $('accept').hidden = true
-  if (heard === normalize(name)) {
-    run.samples = []
-    $('heard').textContent += 'Name recognized. Choose Done.'
-    return
-  }
-  if (!cleanName(heard) || words.some((w) => w.conf < 0.6)) {
-    run.samples = []
-    $('heard').textContent +=
-      'Try again or choose a distinct name like Computer.'
-    return
-  }
-  run.samples.push(heard)
-  run.samples = run.samples.slice(-3)
-  if (run.samples.length === 3 && run.samples.every((s) => s === heard)) {
-    run.candidate = heard
-    $('accept').hidden = false
-    $('heard').textContent += 'This phrase will also wake your assistant.'
-  } else
-    $('heard').textContent += 'Repeat your name until three readings match.'
-}
 function listen(run, fail) {
   run.now = run.commandUntil = run.pending = 0
   run.session = session(run)
-  $('teachNamed').hidden=!!run.localOnly
-  $('teachBulb').hidden=false
-  $('test').hidden = $('teach').hidden = !!run.localOnly
-  run.onPhrase = ({ sample, start, end }) => {
-    if (current !== run || run.muted || start < run.cutoff) return
-    if (run.learning) {
-      if (sample.length < 10 || sample.length > 125) {
-        $('heard').textContent = 'Sample too short or too long. Say the complete phrase, then pause.'
-        return
-      }
-      if(run.namedTraining){
-        const i=run.patterns.length
-        if(i>=9)return
-        const group=Math.floor(i/3)*3
-        if(run.patterns.slice(group).some(ref=>distance(ref,sample)>.43)){
-          $('heard').textContent='Repeat the same phrase at a steady pace. '+namedPrompt(i)
-          return
-        }
-        if(run.patterns.slice(0,group).some(ref=>distance(ref,sample)<.035)){
-          $('heard').textContent='Too similar to the previous phrase. '+namedPrompt(i)
-          return
-        }
-        run.patterns.push(sample)
-        $('storeVoice').hidden=i!==8
-        $('heard').textContent=(i+1)+' of 9 captured. '+(i===8?'Save to use these patterns on this device.':namedPrompt(i+1))
-        return
-      }
-      const limit = run.bulbTraining ? 6 : 3
-      if (run.patterns.length >= limit) return
-      if (
-        run.bulbTraining &&
-        run.patterns.length >= 3 &&
-        run.patterns.slice(0, 3).some((ref) => distance(ref, sample) < 0.08)
-      ) {
-        $('heard').textContent = 'Too similar. Say “bulb off” clearly.'
-        return
-      }
-      if (
-        run.patterns
-          .slice(run.patterns.length >= 3 ? 3 : 0)
-          .some((ref) => distance(ref, sample) > 0.43)
-      ) {
-        $('heard').textContent =
-          'That sounded different. Try again at the same pace.'
-        return
-      }
-      run.patterns.push(sample)
-      $('heard').textContent =
-        run.patterns.length === 3
-          ? 'Three samples ready. Save the pattern on this device or choose Done to discard.'
-          : run.patterns.length + ' of 3 captured. Repeat the name, then pause.'
-      if (run.bulbTraining) {
-        $('heard').textContent =
-          run.patterns.length === 6
-            ? 'Both commands captured. Save to use them on this device.'
-            : run.patterns.length +
-              ' of 6 captured. Say “' +
-              (run.patterns.length < 3 ? 'bulb on' : 'bulb off') +
-              '” then pause.'
-      }
-      $('storeVoice').hidden = run.patterns.length !== limit
-      return
-    }
-    // Personal bulb mode is opt-in, command-only, and independent of ASR.
-    // Reject uncertain matches rather than guessing the opposite polarity.
-    if (!run.training && personalMode && run.controls) {
-      if ($('literalOnly').checked || run.reading) return
-      const {power,on,off} = commandScores(run.controls,sample)
-      if (power === null) {
-        $('help').textContent = 'Unrecognized sound. Say only “bulb on” or “bulb off”, then pause.'
-        if ($('audio').open) $('result').textContent =
-          'No confident match. ON distance: ' + on.toFixed(3) +
-          ' · OFF distance: ' + off.toFixed(3) + ' (lower is closer). Retrain if needed.'
-        return
-      }
-      if (run.session.personalPower(power, start, end)) {
-        $('help').textContent = power ? 'Bulb on · your trained voice' : 'Bulb off · your trained voice'
-        if ($('audio').open) $('result').textContent = 'Personal acoustic command: ' + (power ? 'ON' : 'OFF')
-      }
-      return
-    }
-    if (!run.training && (run.controls||run.named)) {
-      run.phrases.push({ sample, start, end })
-      run.phrases = run.phrases.filter((p) => end - p.end < 12).slice(-6)
-    }
-    if (
-      run.training ||
-      !matches(run.profile, sample) ||
-      run.session.lastEnd >= start
-    )
-      return
-    // A trained name is a wake event only. It can never toggle a device.
-    run.acousticEnd = end
-    run.session.wake(start, end)
-    if ($('audio').open)
-      $('result').textContent = 'Saved voice pattern matched.'
-  }
   connect(
     run,
     (now, level, info) => {
@@ -470,7 +321,7 @@ function listen(run, fail) {
           info.lag.toFixed(1) +
           ' s'
       }
-      if (run.training || run.reading) return
+      if (run.reading) return
       const left = run.session.remaining(now)
       if (now < run.pending) {
         $('count').textContent = 'Hearing speech…'
@@ -499,32 +350,11 @@ function listen(run, fail) {
         return
       run.pending = 0
       run.partial = ''
-      if (run.learning) return
-      if (run.training)
-        return original.length ? training(run, words) : undefined
-      if (personalMode || (!original.length && $('literalOnly').checked)) return
-      if (
-        run.acousticEnd &&
-        words[0].start < run.acousticEnd &&
-        words.at(-1).end <= run.acousticEnd + 0.2
-      )
-        return
+      if (!original.length && $('literalOnly').checked) return
       const match = review(words,run.session.names,hints,check,whisper)
       let joined = match.words || reconcile(words,hints,name,alias)
-      if(run.named && !$('literalOnly').checked && !$('patternOnly').checked){
-        const pattern=run.phrases.find(p=>Math.abs(p.start-words[0].start)<.27&&Math.abs(p.end-words.at(-1).end)<.32)
-        if(pattern && pattern.start>run.session.lastEnd){
-          const power=personalCommand(run.named,pattern.sample,[original,hints,check,joined],whisper?.text)
-          if(power!==null){
-            run.session.personalPower(power,pattern.start,Math.max(pattern.end,words.at(-1).end))
-            run.phrases=[]
-            if($('audio').open)$('result').textContent='Full command matched · Bulb '+(power?'on':'off')
-            return
-          }
-        }
-      }
       // A repaired two-word command without any original control words
-      // needs a second agreeing pass or a saved personal pattern.
+      // needs a second agreeing pretrained decoder pass.
       if (
         !recovered &&
         !original.some((w) => /^(bulb|lights?|on|off)$/.test(w.word)) &&
@@ -588,7 +418,6 @@ function listen(run, fail) {
         dictation: match.dictation,
         includeName: $('includeName').checked,
         blocked: conflict,
-        patternOnly: $('patternOnly').checked,
         literalOnly: $('literalOnly').checked,
         uncertain:
           (uncertain &&
@@ -598,27 +427,6 @@ function listen(run, fail) {
             check.some((w) => /^(bulb|lights?)$/.test(w.word)) &&
             check.some((w) => /^(on|off)$/.test(w.word)) &&
             check.every((w) => w.conf >= config.commandConfidence)),
-        trained: (body) => {
-          if (!run.controls || !uncertain) return null
-          const p = run.phrases.find(
-            (p) =>
-              Math.abs(p.end - body.at(-1).end) < 0.26 &&
-              p.start <= body[0].start + 0.12,
-          )
-          if (!p) return null
-          const sample = p.sample.slice(
-            Math.max(0, Math.round((body[0].start - p.start) * 50) - 3),
-          )
-          const power = classify(run.controls, sample)
-          const opposite = power ? 'off' : 'on'
-          if (
-            [...body, ...hints, ...check].some(
-              (w) => w.word === opposite && w.conf >= config.commandConfidence,
-            )
-          )
-            return null
-          return power
-        },
       })
       if (current !== run) return
       if (
@@ -668,8 +476,6 @@ function listen(run, fail) {
     (partial, t) => {
       if (
         current !== run ||
-        run.training ||
-        personalMode ||
         !partial ||
         partial === run.partial
       )
@@ -778,18 +584,17 @@ function startNative() {
 // Web Locks releases ownership asynchronously after the callback settles.
 // A same-tab restart must wait for the old request to finish before probing.
 let previousLock = Promise.resolve()
-async function start(quick = false, fallback = false) {
+async function start(_unused = false, fallback = false) {
   if (current) return
   if (document.hidden) return stop('Open this tab before starting the microphone.')
-  const localOnly = quick === true || (personalMode && !!controls)
-  const selected=resolveEngine(speechMode,fallback,localOnly)
+  const selected=resolveEngine(speechMode,fallback)
   const whisper=selected==='whisper'
   if (selected==='browser'||selected==='device') return startNative()
   if (
     !navigator.mediaDevices?.getUserMedia ||
     !window.AudioWorkletNode ||
     !window.AudioContext ||
-    (!localOnly && !window.WebAssembly)
+    !window.WebAssembly
   )
     return stop('Use a recent browser over HTTPS with microphone support.')
   if (document.hidden)
@@ -800,13 +605,9 @@ async function start(quick = false, fallback = false) {
     alias,
     cutoff: 0,
     pitch,
-    profile,
     accent,
-    controls,
-    localOnly,
     whisper,
     directPower: !!fallback,
-    phrases: [],named,
   })
   const fail = (message) => {
     if (current === run)
@@ -946,8 +747,6 @@ async function start(quick = false, fallback = false) {
         onError:fallbackLocal
       })
       return
-    } else if (localOnly) {
-      await run.ctx.audioWorklet.addModule('capture.js')
     } else {
     const useReview=enhanced && !fallback
     const notice=message=>{if(current===run)$('engineStatus').textContent=message}
@@ -960,10 +759,6 @@ async function start(quick = false, fallback = false) {
     if (run.directPower) {
       $('notice').textContent='Offline Vosk fallback · English · no training required.'
       $('help').textContent='Say “bulb on” or “bulb off”.'
-    }
-    if (run.localOnly) {
-      $('notice').textContent = 'Lightweight bulb mode: no speech model download.'
-      if (!run.controls || quick === true) beginTraining(true, true)
     }
   } catch (e) {
     if (whisper && run.stream && current===run)
@@ -991,24 +786,13 @@ $('setup').onsubmit = (e) => {
     return
   }
   enhanced=$('enhanced').checked
-  if (name !== value) {
-    named=null
-    alias = ''
-    profile = []
-  }
   name = value
   speechMode=$('setupEngine').value
-  if(speechMode!=='offline') personalMode=false
   save()
   setup()
   start()
 }
 $('mic').onclick = () => (current ? stop() : start())
-$('quickBulb').onclick = () => {
-  if (current?.session && !current.native && !current.whisper && !current.training) return beginTraining(true,true)
-  if (current) stop()
-  start(true)
-}
 for (const [id,power] of [['manualOn',true],['manualOff',false]]) {
   $(id).onclick = () => {
     setLight(power)
@@ -1028,11 +812,7 @@ $('reset').onclick = () => {
   color = 'gold'
   setLight(false)
   enhanced=false
-  named=null
-  name = alias = device = ''
-  profile = []
-  controls = null
-  personalMode = false
+  name = device = ''
   accent = 'english'
   pitch = true
   speechMode = 'offline'
@@ -1053,177 +833,14 @@ $('copy').onclick = async () => {
   }
   setTimeout(() => ($('copy').textContent = 'Copy'), 1400)
 }
-for (const id of ['literalOnly', 'patternOnly', 'personalMode'])
-  $(id).onchange = () => {
-    clearSnapshot = null
-    if (id === 'personalMode') {
-      personalMode = !!controls && $('personalMode').checked
-      if (personalMode) $('literalOnly').checked = false
-      save()
-    } else if ($('literalOnly').checked && personalMode) {
-      personalMode = false
-      $('personalMode').checked = false
-      save()
-    }
-    if (!current?.session) return
-    if ((current.native||current.whisper) && id==='personalMode' && personalMode) {
-      stop()
-      start()
-      return
-    }
-    if (current.localOnly && !personalMode) {
-      stop()
-      start()
-      return
-    }
-    current.cutoff = current.now
-    current.pending = 0
-    current.partial = ''
-    current.phrases = []
-    current.session = session(current)
-    current.resetDetector?.()
-  }
-function namedPrompt(i){
-  const phrase=i<3?'bulb on':i<6?'bulb off':'what are you doing'
-  return 'Say “'+name+' '+phrase+'” and pause for one second.'
-}
-$('teachNamed').onclick=()=>beginTraining(true,false,true)
-$('forgetNamed').onclick=()=>{
-  named=null
-  if(current){current.named=null; current.phrases=[]}
-  $('forgetNamed').hidden=true
-  save()
-}
-$('teach').onclick = () => beginTraining(true)
-$('test').onclick = () => beginTraining(false)
-$('teachBulb').onclick = () => beginTraining(true, true)
-function beginTraining(learning, bulbTraining = false, namedTraining=false) {
-  current.namedTraining=namedTraining
-  current.window?.clear()
-  current.bulbTraining = bulbTraining
-  $('teachNamed').hidden = $('teachBulb').hidden = true
-  current.phrases = []
-  current.learning = learning
-  current.patterns = []
-  $('storeVoice').hidden = $('teach').hidden = true
-  current.training = true
+$('literalOnly').onchange = () => {
+  clearSnapshot = null
+  if (!current?.session) return
   current.cutoff = current.now
-  current.resetDetector()
-  current.samples = []
-  $('count').textContent = ''
-  $('test').hidden = $('accept').hidden = true
-  $('training').hidden = false
-  show('ACTIVE_LISTENING', 'Say only “' + name + '”, then pause.')
-  if(namedTraining){
-    show('ACTIVE_LISTENING','Teach full commands')
-    $('heard').textContent='Three examples each of on, off and a normal question. '+namedPrompt(0)
-    $('training').scrollIntoView({block:'nearest'})
-    return
-  }
-  if (bulbTraining) {
-    show('ACTIVE_LISTENING', 'Teach both commands')
-    $('heard').textContent =
-      'Say “bulb on” three times, pausing a second each time. Then follow the prompt for “bulb off”. Only acoustic features are saved.'
-    $('training').scrollIntoView({ block: 'nearest' })
-    return
-  }
-  $('heard').textContent = learning
-    ? 'Repeat the name three times with a full second of quiet between samples. Only acoustic features are saved if you choose Save.'
-    : 'Commands and dictation are paused.'
-}
-$('finish').onclick = () => {
-  $('teachNamed').hidden=!!current.localOnly
-  $('teachBulb').hidden=false
-  current.training = current.learning = false
-  current.patterns = []
-  $('teach').hidden = !!current.localOnly
-  current.cutoff = current.now
-  current.resetDetector()
   current.pending = 0
+  current.partial = ''
   current.session = session(current)
-  $('training').hidden = true
-  $('test').hidden = !!current.localOnly
-  if (current.localOnly && !personalMode) {
-    stop('Bulb setup paused. Choose Quick voice setup or start normal listening.')
-  }
-}
-$('accept').onclick = () => {
-  if (!current?.candidate) return
-  alias = current.candidate
-  save()
-  // The grammar is constructed at startup; rebuild it with the saved alias.
-  stop()
-  start()
-}
-$('storeVoice').onclick = () => {
-  if(current?.namedTraining){
-    if(!current.learning||current.patterns.length!==9)return
-    named=current.named={on:current.patterns.slice(0,3),off:current.patterns.slice(3,6),other:current.patterns.slice(6)}
-    save()
-    $('forgetNamed').hidden=false
-    $('finish').click()
-    return
-  }
-  if (
-    current?.learning &&
-    current.bulbTraining &&
-    current.patterns.length === 6
-  ) {
-    controls = current.controls = {
-      on: current.patterns.slice(0, 3),
-      off: current.patterns.slice(3),
-    }
-    if (current.localOnly) personalMode = true
-    save()
-    $('forgetBulb').hidden = false
-    $('personalMode').disabled = false
-    $('personalMode').checked = personalMode
-    if (personalMode) $('literalOnly').checked = false
-    $('finish').click()
-    $('help').textContent = personalMode
-      ? 'Ready. Say “bulb on” or “bulb off” alone.'
-      : 'Bulb voice saved. Enable Personal bulb mode to use the trained commands without the wake name.'
-    return
-  }
-  if (
-    current?.learning &&
-    !current.bulbTraining &&
-    current.patterns.length === 3
-  ) {
-    profile = current.profile = current.patterns
-    save()
-    $('patternOnly').disabled = false
-    $('forgetVoice').hidden = false
-    $('finish').click()
-  }
-}
-$('forgetBulb').onclick = () => {
-  controls = null
-  personalMode = false
-  $('personalMode').checked = false
-  $('personalMode').disabled = true
-  if (current?.session) {
-    current.cutoff = current.now
-    current.resetDetector()
-    current.session = session(current)
-  }
-  if (current) {
-    current.controls = null
-    current.phrases = []
-  }
-  save()
-  $('forgetBulb').hidden = true
-  if (current?.localOnly) {
-    stop('Voice patterns removed. Choose Quick voice setup to retrain.')
-  }
-}
-$('forgetVoice').onclick = () => {
-  profile = []
-  if (current) current.profile = profile
-  save()
-  $('patternOnly').disabled = true
-  $('patternOnly').checked = false
-  $('forgetVoice').hidden = true
+  current.resetDetector?.()
 }
 async function refreshInputs() {
   try {
@@ -1252,17 +869,13 @@ for(const id of ['speechEngine','speechLang']) $(id).onchange=()=>{
   if(active)stop()
   speechMode=$('speechEngine').value
   speechLang=$('speechLang').value
-  personalMode=false
-  $('personalMode').checked=false
   save()
   if(active)start()
 }
 $('browserStart').onclick=()=>{
   if(current)stop()
   speechMode='browser'
-  personalMode=false
   $('speechEngine').value='browser'
-  $('personalMode').checked=false
   save()
   start()
 }

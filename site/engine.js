@@ -1,6 +1,6 @@
 import { config } from './config.js'
 import { action, commandPhrases, colors } from './actions.js'
-import { SpeechLevel, PhraseDetector } from './acoustic.js'
+import { SpeechLevel } from './acoustic.js'
 import {
   normalize,
   intent,
@@ -112,31 +112,7 @@ export function pcm16k(data) {
   })
 }
 
-// Purely acoustic command mode: no model, grammar, worker or network API.
-function connectAcoustic(run, onFrame, fail) {
-  const capture = captureInput(run)
-  const level = new SpeechLevel()
-  const detector = new PhraseDetector()
-  run.resetDetector = () => detector.reset()
-  let frames = 0
-  capture.port.onmessage = ({data}) => {
-    if (run.abort.signal.aborted) return
-    const packet = pcm16k(data)
-    const info = level.process(packet)
-    const now = ++frames / 10
-    onFrame(now, Math.min(1, Math.sqrt(info.rms)*2.8), {...info, lag:0})
-    if (run.muted || run.reading) {
-      detector.reset()
-      return
-    }
-    const phrase = detector.add(packet,now,info.above,info.speech)
-    if (phrase && phrase.start >= run.cutoff) run.onPhrase(phrase)
-  }
-  capture.onprocessorerror = fail
-}
-
 export function connect(run, onFrame, onFinal, onPartial, fail) {
-  if (!run.model) return connectAcoustic(run,onFrame,fail)
   const { model } = run
   const capture = captureInput(run)
   const rate = 16000
@@ -175,8 +151,7 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
   )
   let shortFrames = 0,
     shortWords = []
-  const detector = new PhraseDetector()
-  run.resetDetector = () => detector.reset()
+  run.resetDetector = () => { run.window?.clear() }
   const wakeNames = [normalize(run.name), normalize(run.alias)]
     .filter(Boolean)
     .map((n) => n.split(' '))
@@ -280,7 +255,7 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
         wake &&
         run.session &&
         !run.session.remaining(clock(wake[0].start)) &&
-        !run.learning && !run.training && !run.reading && !run.muted &&
+        !run.reading && !run.muted &&
         !run.abort.signal.aborted
       ) {
         const words = timed(wake)
@@ -433,15 +408,11 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
     if (run.abort.signal.aborted) return
     frames++
     // Worklet packets are 100 ms at the actual hardware/context rate.
-    // All recognition, voicing and enrollment use a consistent 16 kHz.
+    // All recognition and voicing use a consistent 16 kHz.
     data = pcm16k(data)
     const { rms, floor, speech, above, gain, clipping } = level.process(data)
-    if (run.reviewAudio && !run.reading && !run.training && !run.muted)
+    if (run.reviewAudio && !run.reading && !run.muted)
       run.window.add(frames,data)
-    if (!run.reading && (run.learning || run.profile?.length || run.controls || run.named)) {
-      const phrase = detector.add(data, frames / 10, above, speech)
-      if (phrase && phrase.start >= run.cutoff) run.onPhrase(phrase)
-    } else detector.reset()
     onFrame(frames / 10, Math.min(1, Math.sqrt(rms) * 2.8), {
       rms,
       floor,
@@ -450,9 +421,8 @@ export function connect(run, onFrame, onFinal, onPartial, fail) {
       clipping,
       lag: Math.max(0, sent - processed) / 10,
     })
-    // Enrollment needs the local acoustic detector only. Finish flushing
-    // earlier speech with silence so it cannot merge into later dictation.
-    if (run.learning || run.reading) {
+    // During playback, flush earlier speech with silence to avoid self-triggering.
+    if (run.reading) {
       pre.length = 0
       if (tail > 0) {
         tail--
