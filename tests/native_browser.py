@@ -21,6 +21,8 @@ try:
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.add_init_script("""(() => {
           class MockSpeechRecognition {
+            static available(){return Promise.resolve('available')}
+            processLocally=false
             constructor(){window.mockSpeech=this;this.starts=0}
             start(){this.starts++;queueMicrotask(()=>this.onstart?.())}
             abort(){this.aborted=true}
@@ -38,50 +40,63 @@ try:
         page.goto(url)
         assert page.evaluate("window.mockInstalled===true"), "Speech mock did not execute"
         page.fill("#name", "Raju")
-        page.select_option("#setupEngine", "browser")
+        assert page.input_value("#setupEngine") == "device"
         page.click(".primary")
-        expect(page.locator("#status")).to_have_text("Listening")
-        assert page.evaluate("mockSpeech.starts===1")
-        assert page.evaluate("mockSpeech.lang==='en-IN'")
-        page.evaluate("mockSpeech.emit('please turn on the light', false)")
-        expect(page.locator("#power")).to_have_text("OFF")
-        page.evaluate("mockSpeech.emit('please turn on the light',true,.9,0)")
-        expect(page.locator("#power")).to_have_text("ON")
-        page.evaluate("mockSpeech.emit('do not turn off the light',true,.9,1)")
-        expect(page.locator("#power")).to_have_text("ON")
-        page.evaluate("mockSpeech.emit('could you switch off the bulb please',true,.9,2)")
-        expect(page.locator("#power")).to_have_text("OFF")
-        page.evaluate("mockSpeech.emit('Raju bulb on',true,.9,3)")
-        expect(page.locator("#power")).to_have_text("ON")
-        page.evaluate("mockSpeech.emit('bulb off',true,.2,4)")
-        expect(page.locator("#power")).to_have_text("ON")
-        page.evaluate("mockSpeech.emit('Raju what are you doing',true,.9,5)")
-        assert "what are you doing" in page.input_value("#text").lower()
-        page.evaluate("mockSpeech.emit('type bulb off',true,.9,6)")
+        expect(page.locator("#status")).to_contain_text("Waiting")
+        assert page.evaluate("mockSpeech.starts===1 && mockSpeech.processLocally===true")
+        def say(text,index,confidence=.9,final=True):
+            page.evaluate("([text,final,confidence,index])=>mockSpeech.emit(text,final,confidence,index)",[text,final,confidence,index])
+        def power(value):
+            expect(page.locator("#power")).to_have_text(value)
+        say("bulb on",0)
+        power("OFF")
+        say("Raju bulb on",1,final=False)
+        power("OFF")
+        say("Raju",1)
+        expect(page.locator("#count")).to_contain_text("3")
+        say("hello there",2)
+        say("please bulb on and bulb off",3)
+        power("ON")
+        say("bulb off",4)
+        power("ON")
+        say("Raju bulb off then bulb on",5)
+        power("OFF")
+        say("Raju",6)
+        page.wait_for_timeout(3200)
+        say("bulb on",7)
+        power("OFF")
+        say("Raju do not turn on the light",8)
+        power("OFF")
+        say("Raju bulb on",9,.2)
+        power("OFF")
+        say("Raju bulb on",10)
+        power("ON")
+        say("Raju type bulb off",11)
         assert "bulb off" in page.input_value("#text").lower()
-        expect(page.locator("#power")).to_have_text("ON")
-        page.evaluate("mockSpeech.emit('Raju నాకు తెలుగు తెలుసు',true,.9,7)")
+        power("ON")
+        say("Raju type నాకు తెలుగు తెలుసు",12)
         assert "నాకు తెలుగు తెలుసు" in page.input_value("#text")
-        page.evaluate("mockSpeech.emit('Raju मुझे हिंदी आती है',true,.9,8)")
+        say("Raju type मुझे हिंदी आती है",13)
         assert "मुझे हिंदी आती है" in page.input_value("#text")
-        page.evaluate("mockSpeech.emit('Raju bulb off చేయవద్దు',true,.9,9)")
-        expect(page.locator("#power")).to_have_text("ON")
+        say("Raju bulb off చేయవద్దు",14)
+        power("ON")
         page.evaluate("mockSpeech.onend()")
-        # Poll via the supported evaluate API, not wait_for_function's
-        # string evaluator (blocked by the production CSP).
         for _ in range(100):
             if page.evaluate("mockSpeech.starts===2"):
                 break
             page.wait_for_timeout(50)
         assert page.evaluate("mockSpeech.starts===2"), "Native speech did not restart"
-        page.evaluate("mockSpeech.emit('bulb off')")
-        expect(page.locator("#power")).to_have_text("OFF")
+        say("Raju bulb off",0)
+        power("OFF")
+        say("bulb on",1)
+        power("OFF")
+        assert page.evaluate("Object.keys(JSON.parse(localStorage.getItem('assistance:/dist/'))).sort().join(',')==='name,speechLang'")
         page.click("#mic")
         assert page.evaluate("mockSpeech.aborted===true")
-        page.evaluate("mockSpeech.emit('bulb on')")
-        expect(page.locator("#power")).to_have_text("OFF")
+        say("Raju bulb on",2)
+        power("OFF")
         assert not errors, errors
-        print("Browser Web Speech mock, final-only NLP, negation, confidence, restart and stop: PASS")
+        print("On-device default, 3-second wake, first command wins, one action, expiry, storage and restart: PASS")
         context.close()
         browser.close()
 finally:

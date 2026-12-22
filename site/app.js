@@ -1,9 +1,10 @@
 import {openWhisper,orderedFinals,review} from './hybrid.js'
 import { Notes, colors } from './actions.js'
 import { config } from './config.js'
-import { cleanName, normalize, Session, wakePrefix } from './session.js'
+import { cleanName, normalize, wakePrefix } from './session.js'
+import { WakeSession, timedSpeech, firstPower } from './wake-session.js'
 import { load, connect, reconcile, actionConflict, blocked } from './engine.js'
-import { browserRecognizer, startBrowserSpeech, nlpPower, choosePower, speechTokens } from './native.js'
+import { browserRecognizer, startBrowserSpeech } from './native.js'
 import { connectWhisper } from './whisper.js'
 import { whisperOptions } from './whisper-options.js'
 import { nextEngine, resolveEngine } from './recovery.js'
@@ -14,7 +15,7 @@ let enhanced=false,
   device = '',
   accent = 'english',
   pitch = true,
-  speechMode = 'offline',
+  speechMode = 'device',
   speechLang = 'en-IN'
 const alias = '' // only the user-entered name is used; no enrollment alias
 let name = '',
@@ -22,11 +23,6 @@ let name = '',
 try {
   const saved = JSON.parse(localStorage.getItem(key))
   name = cleanName(saved?.name || '')
-  device = typeof saved?.device === 'string' ? saved.device : ''
-  accent = saved?.accent === 'india' ? 'india' : 'english'
-  enhanced=saved?.enhanced===true
-  pitch = saved?.pitch !== false
-  if (saved) speechMode = ['browser','device','offline','whisper','auto'].includes(saved.speechMode) ? saved.speechMode : 'offline'
   if (['en-IN','en-US','en-GB','te-IN','hi-IN'].includes(saved?.speechLang)) speechLang=saved.speechLang
 } catch {}
 function save() {
@@ -36,11 +32,6 @@ function save() {
         key,
         JSON.stringify({
           name,
-          enhanced,
-          accent,
-          device,
-          pitch,
-          speechMode,
           speechLang,
         }),
       )
@@ -79,7 +70,7 @@ function show(state, detail = '') {
       MODEL_LOADING: 'Keep this tab open. Tap the microphone to stop.',
       PERMISSION_REQUIRED: 'Use your browser’s permission prompt.',
     }[state] ||
-    'Speak again without saying the name.'
+    'Say the name, then one command within 3 seconds.'
 }
 function setup(edit = false) {
   $('setup').hidden = !!name && !edit
@@ -188,7 +179,7 @@ function execute(run, command) {
   switch (kind) {
     case 'prompt':
       clearSnapshot = box.value
-      return 'Say “confirm clear” within 10 seconds or “cancel”.'
+      return 'Say the name and “confirm clear” within 3 seconds.'
     case 'clear':
       if (clearSnapshot !== box.value) return 'Transcript changed. Ask again.'
       clearSnapshot = null
@@ -258,7 +249,7 @@ for (const kind of ['undo', 'redo', 'clear'])
   }
 
 function session(run) {
-  return new Session(
+  return new WakeSession(
     name,
     (state, data) => {
       if (current !== run) return
@@ -266,7 +257,7 @@ function session(run) {
         const msg = execute(run, data)
         if (current !== run) return
         if (data.kind !== 'select' && data.kind !== 'copy') renderNotes()
-        run.commandUntil = run.now + (data.kind === 'prompt' ? 10 : 2.5)
+        run.commandUntil = run.now + 1.3
         show('COMMAND_EXECUTED', msg)
         return
       }
@@ -278,11 +269,9 @@ function session(run) {
         notes.append(data)
         renderNotes()
       }
-      if (state === 'STANDBY') clearSnapshot = null
       if (state !== 'SILENCE_MONITORING' || run.now >= run.commandUntil)
         show(state)
     },
-    alias,
   )
 }
 function listen(run, fail) {
@@ -402,32 +391,16 @@ function listen(run, fail) {
         blocked(original, check) ||
         actionConflict(joined, check, run.session.names) ||
         actionConflict(joined, original, run.session.names)
-      // Browser-service fallback retains no-wake NLP power control, but
-      // only for a complete explicit command with no conflicting evidence.
-      const direct = run.directPower && !$('literalOnly').checked && !conflict &&
-        joined.every(w=>w.conf>=config.commandConfidence)
-        ? nlpPower(joined.map(w=>w.word).join(' '),[name,alias]) : null
-      if (typeof direct === 'boolean') {
-        if (run.session.personalPower(direct,joined[0].start,joined.at(-1).end)) {
-          $('help').textContent=direct?'Bulb ON · offline NLP':'Bulb OFF · offline NLP'
-          return
-        }
-      }
-      const outcome = run.session.final(joined, {
-        verifiedOnly: true,
-        dictation: match.dictation,
-        includeName: $('includeName').checked,
-        blocked: conflict,
-        literalOnly: $('literalOnly').checked,
-        uncertain:
-          (uncertain &&
-            hints.length <= 7 &&
-            !hints.some((w) => w.word === '[unk]')) ||
-          (check.length <= 5 &&
-            check.some((w) => /^(bulb|lights?)$/.test(w.word)) &&
-            check.some((w) => /^(on|off)$/.test(w.word)) &&
-            check.every((w) => w.conf >= config.commandConfidence)),
+      const count=wakePrefix(original,run.session.names,true)
+      const observed=original.slice(count)
+      const first=firstPower(observed)
+      const second=first&&firstPower(observed.slice(first.index+first.length))
+      // Sequential opposing instructions are not contradictory hypotheses.
+      const ordered=!!(first&&second&&first.power!==second.power)
+      const outcome=run.session.final(ordered?original:joined,{
+        literalOnly:$('literalOnly').checked,blocked:conflict,orderedEvidence:ordered,
       })
+      if(outcome)$('help').textContent=outcome
       if (current !== run) return
       if (
         [
@@ -498,26 +471,12 @@ function listen(run, fail) {
   )
 }
 function handleRecognized(run,raw,confidence,alternatives,start,end,source){
-  if(current!==run||run.reading||run.muted||end<=run.session.lastEnd)return
-  const literal=$('literalOnly').checked
-  const decision=literal?{power:null,blocked:false}:choosePower(raw,confidence,alternatives,[name,alias])
-  start=Math.max(start,run.session.lastEnd+0.001)
-  if(start>=end)return
-  if(decision.power!==null){
-    if(run.session.personalPower(decision.power,start,end))
-      $('help').textContent=(decision.power?'Bulb ON':'Bulb OFF')+' · '+source
-    return
-  }
-  if(decision.blocked&&!literal){
-    $('help').textContent='Command uncertain or negated. No change.'
-    return
-  }
-  const tokens=speechTokens(raw)
-  if(!tokens.length)return
-  const conf=Number.isFinite(confidence)&&confidence>0?confidence:1
-  const words=tokens.map((word,i)=>({word,conf,start:start+(end-start)*i/tokens.length,end:start+(end-start)*(i+1)/tokens.length}))
-  const result=run.session.final(words,{verifiedOnly:true,includeName:$('includeName').checked,literalOnly:literal,nlpOnlyPower:true})
-  if(current===run)$('help').textContent=result||'Say “bulb on” or “bulb off”.'
+  if(current!==run||run.reading||run.muted||start<run.cutoff)return
+  if(Number.isFinite(confidence)&&confidence>0&&confidence<config.commandConfidence)return
+  const result=run.session.final(timedSpeech(raw,confidence,start,end),{
+    literalOnly:$('literalOnly').checked,alternatives,
+  })
+  if(current===run&&result)$('help').textContent=result
 }
 function recoverEngine(engine,reason) {
   const next=nextEngine(engine,reason)
@@ -531,7 +490,7 @@ function startNative() {
   const Ctor=browserRecognizer()
   const local=speechMode==='device'
   const engine=local?'device':'browser'
-  if (!Ctor || (local && !('processLocally' in Ctor.prototype))) {
+  if (!Ctor) {
     return recoverEngine(engine,'unsupported')
   }
   const run=current={abort:new AbortController(),native:true,now:0,cutoff:0,
@@ -547,14 +506,18 @@ function startNative() {
     if(current!==run)return
     recoverEngine(engine,code)
   }
+  let speechStart=null,speechEnd=null
   const onText=(raw,final,confidence,alternatives)=>{
     if(current!==run || run.reading)return
     run.now=clock()
     $('result').textContent=(final?'Heard: ':'Hearing: ')+raw
     if(!final){$('help').textContent='Hearing: '+raw;return}
     if(run.now<run.cutoff)return
-    const end=Math.max(run.now,run.session.lastEnd+0.01)
-    handleRecognized(run,raw,confidence,alternatives,end-0.15,end,'browser NLP')
+    // Browser speech exposes endpoints, not exact word timestamps.
+    const end=Math.max(speechEnd??run.now,run.session.lastEnd+0.01)
+    const start=Math.max(run.session.lastEnd+0.001,speechStart??(end-0.15))
+    speechStart=speechEnd=null
+    if(start<end)handleRecognized(run,raw,confidence,alternatives,start,end,'browser NLP')
   }
   const launch=()=>{
     if(current!==run)return
@@ -564,9 +527,13 @@ function startNative() {
         onState:state=>{
           if(current!==run)return
           if(state==='listening'){
-            show('ACTIVE_LISTENING','Say “bulb on” or “bulb off”. No wake name required.')
-            $('monitor').textContent='Browser speech · '+speechLang
-          }else $('help').textContent=state==='reconnecting'?'Reconnecting speech service…':state==='processing'?'Recognizing speech…':'Hearing speech…'
+            if(!run.session.remaining(clock()))show('STANDBY')
+            $('monitor').textContent=(local?'On-device':'Browser')+' speech · '+speechLang
+          }else {
+            if(state==='hearing'){speechStart=clock();speechEnd=null}
+            if(state==='processing')speechEnd=clock()
+            $('help').textContent=state==='reconnecting'?'Reconnecting speech service…':state==='processing'?'Recognizing speech…':'Hearing speech…'
+          }
         },onFailure:fallback})
       if(current===run)run.nativeStop=dispose
       else dispose()
@@ -575,10 +542,20 @@ function startNative() {
   run.nativeTick=setInterval(()=>{
     if(current!==run)return
     run.now=clock()
+    run.session.tick(run.now)
     $('count').textContent=run.session.remaining(run.now)?Math.ceil(run.session.remaining(run.now))+' s':''
-  },250)
-  // Browser service recognition starts from the user's microphone gesture.
-  launch()
+  },100)
+  if(local&&typeof Ctor.available==='function'){
+    Promise.resolve(Ctor.available({langs:[speechLang],processLocally:true})).then(async status=>{
+      if(current!==run)return
+      if(status==='downloadable'||status==='downloading'){
+        if(typeof Ctor.install!=='function')return fallback('language-pack-unavailable')
+        show('MODEL_LOADING','Installing on-device speech language pack…')
+        if(!await Ctor.install({langs:[speechLang],processLocally:true}))return fallback('language-pack-install-failed')
+      }else if(status!=='available')return fallback('language-pack-unavailable')
+      launch()
+    }).catch(()=>fallback('language-pack-unavailable'))
+  }else launch()
 }
 
 // Web Locks releases ownership asynchronously after the callback settles.
@@ -607,7 +584,7 @@ async function start(_unused = false, fallback = false) {
     pitch,
     accent,
     whisper,
-    directPower: !!fallback,
+    directPower: false,
   })
   const fail = (message) => {
     if (current === run)
@@ -723,12 +700,13 @@ async function start(_unused = false, fallback = false) {
       await connectWhisper(run,{
         onReady:()=>{if(current===run){
           $('notice').textContent='Local Whisper AI · no training · '+run.whisperOptions.label
-          show('ACTIVE_LISTENING','Say “bulb on” or “bulb off”.')
+          show('STANDBY')
         }},
         onFrame:(now,level,info)=>{
           if(current!==run)return
           run.now=now
           $('level').value=level
+          run.session.tick(now)
           $('count').textContent=run.session.remaining(now)?Math.ceil(run.session.remaining(now))+' s':''
           $('monitor').textContent=run.input+' · Whisper AI ('+run.whisperOptions.label+') · '+(info.speech?'Speech detected':'Listening')
         },
@@ -815,7 +793,7 @@ $('reset').onclick = () => {
   name = device = ''
   accent = 'english'
   pitch = true
-  speechMode = 'offline'
+  speechMode = 'device'
   speechLang = 'en-IN'
   $('literalOnly').checked = false
   $('device').value = ''
@@ -874,8 +852,8 @@ for(const id of ['speechEngine','speechLang']) $(id).onchange=()=>{
 }
 $('browserStart').onclick=()=>{
   if(current)stop()
-  speechMode='browser'
-  $('speechEngine').value='browser'
+  speechMode='device'
+  $('speechEngine').value='device'
   save()
   start()
 }

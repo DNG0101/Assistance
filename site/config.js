@@ -1,6 +1,7 @@
 const minimumConfidence = 0.5
 export const config = Object.freeze({
-  silenceSeconds: 10,
+  silenceSeconds: 10, // legacy parser tests
+  commandWindowSeconds: 3,
   wakeConfidence: minimumConfidence,
   wakeSimilarity: 0.5,
   commandConfidence: minimumConfidence,

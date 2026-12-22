@@ -6,14 +6,9 @@ def replay(page):
     clips = [
         ("Bulb on", "OFF", ""),
         ("Alexa, bulb on", "ON", ""),
-        ("Type bulb off", "ON", "bulb off"),
-        ("Alexa, how are you", "ON", "bulb off alexa how are you"),
-        ("Delete last word", "ON", "bulb off alexa how are"),
-        ("Undo", "ON", "bulb off alexa how are you"),
-        ("Clear the text box", "ON", "bulb off alexa how are you"),
-        ("Confirm clear", "ON", ""),
-        ("Bulb off", "OFF", ""),
-        ("Alexa, do not turn on the light", "OFF", ""),
+        ("Bulb off", "ON", ""),
+        ("Alexa, do not turn off the light", "ON", ""),
+        ("Alexa turn off the light", "OFF", ""),
         ("Alexa turn on the light", "ON", ""),
         ("Alexa turn off the light", "OFF", ""),
     ]
@@ -59,14 +54,13 @@ def replay(page):
       }
     })()""")
     check_clips(page, "Alexa", clips)
-    note = "raju what are you doing"
     check_clips(page, "Raju", [
         ("Raju bulb on", "ON", ""),
+        ("Bulb off", "ON", ""),
         ("Raju bulb off", "OFF", ""),
-        ("Raju what are you doing", "OFF", note),
-        ("Raju, bulb on", "ON", note),
-        ("Raju, bulb off", "OFF", note),
-        ("Raju, what are you doing", "OFF", note + " " + note),
+        ("Raju what are you doing", "OFF", ""),
+        ("Raju, bulb on", "ON", ""),
+        ("Raju, bulb off", "OFF", ""),
     ])
 
 
@@ -74,6 +68,7 @@ def check_clips(page, name, clips):
     page.reload()
     page.wait_for_selector("#setup")
     page.fill("#name", name)
+    page.select_option("#setupEngine","offline")
     page.click(".primary")
     page.wait_for_selector("body[data-state=STANDBY]")
     page.click("#audio summary")

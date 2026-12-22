@@ -125,6 +125,8 @@ with sync_playwright() as p:
     }""")
     page.reload()
     assert page.input_value("#name") == "Alexa"
+    assert page.input_value("#setupEngine") == "device"
+    page.select_option("#setupEngine","offline")
     assert page.evaluate("""() => {
       const prefs=JSON.parse(localStorage.getItem('assistance:/dist/'))
       return ['profile','controls','named','personalMode','alias'].every(key=>!(key in prefs))
@@ -154,6 +156,7 @@ with sync_playwright() as p:
     assert page.input_value("#name") == "Raju"
     context.set_offline(True)
     page.reload()
+    page.select_option("#setupEngine","offline")
     page.click(".primary")
     page.wait_for_selector("body[data-state=STANDBY],body[data-state=ERROR_RECOVERY]")
     print("Offline", page.inner_text("#help"), errors, flush=True)
@@ -161,6 +164,7 @@ with sync_playwright() as p:
     page.click("#mic")
     page.click("#rename")
     page.fill("#name", "Jarvis")
+    page.select_option("#setupEngine","offline")
     page.click(".primary")
     page.click("#mic")
     assert page.inner_text("#title") == "Jarvis"
