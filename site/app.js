@@ -524,13 +524,15 @@ function startNative() {
     if(current!==run)return
     try{
       const dispose=startBrowserSpeech({Ctor,lang:speechLang,local,onText,
-        hints:[name,alias,'bulb on','bulb off','turn on the light','turn off the light'],
+        hints:[name,alias,'bulb on','bulb off','light on','light off','turn on the light','turn off the light','switch off the bulb','shut off the light'],
         onState:state=>{
           if(current!==run)return
           if(state==='listening'){
             if(!run.session.remaining(clock()))show('STANDBY')
+            else show('ACTIVE_LISTENING')
             $('monitor').textContent=(local?'On-device':'Browser')+' speech · '+speechLang
           }else {
+            if(state==='reconnecting'){speechStart=speechEnd=null;run.session.close()}
             if(state==='hearing'){speechStart=clock();speechEnd=null;run.session.speech(speechStart,speechStart)}
             if(state==='processing'){speechEnd=clock();run.session.speech(speechEnd,speechStart??speechEnd)}
             $('help').textContent=state==='reconnecting'?'Reconnecting speech service…':state==='processing'?'Recognizing speech…':'Hearing speech…'
@@ -741,9 +743,9 @@ async function start(_unused = false, fallback = false) {
     if (current !== run) return
     clearTimeout(run.timer)
     listen(run, fail)
-    if (run.directPower) {
+    if (fallback) {
       $('notice').textContent='Offline Vosk fallback · English · no training required.'
-      $('help').textContent='Say “bulb on” or “bulb off”.'
+      $('help').textContent='Say the name, then bulb on or bulb off.'
     }
   } catch (e) {
     if (whisper && run.stream && current===run)
@@ -886,7 +888,9 @@ document.documentElement.style.setProperty(
   '--speed',
   config.transitionMs + 'ms',
 )
-setup(true)
+// A stored name opens the assistant directly. The microphone still starts
+// from a user gesture so browser permission/autoplay policies are respected.
+setup()
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker
     .register('./sw.js')

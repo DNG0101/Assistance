@@ -55,7 +55,7 @@ def replay(page):
     })()""")
     check_clips(page, "Alexa", clips)
     check_clips(page, "Raju", [
-        ("Raju bulb on", "ON", ""),
+        ("Raju turn on the light", "ON", ""),
         ("Bulb off", "ON", ""),
         ("Raju bulb off", "OFF", ""),
         ("Raju what are you doing", "OFF", ""),
@@ -66,6 +66,8 @@ def replay(page):
 
 def check_clips(page, name, clips):
     page.reload()
+    if page.locator("#desk").is_visible():
+        page.click("#rename")
     page.wait_for_selector("#setup")
     page.fill("#name", name)
     page.select_option("#setupEngine","offline")

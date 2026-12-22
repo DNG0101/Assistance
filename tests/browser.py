@@ -125,13 +125,15 @@ with sync_playwright() as p:
     }""")
     page.reload()
     assert page.input_value("#name") == "Alexa"
-    assert page.input_value("#setupEngine") == "device"
-    page.select_option("#setupEngine","offline")
+    expect(page.locator("#setup")).to_be_hidden()
+    expect(page.locator("#desk")).to_be_visible()
+    assert page.input_value("#speechEngine") == "device"
+    page.select_option("#speechEngine","offline")
     assert page.evaluate("""() => {
       const prefs=JSON.parse(localStorage.getItem('assistance:/dist/'))
       return ['profile','controls','named','personalMode','alias'].every(key=>!(key in prefs))
     }""")
-    page.click(".primary")
+    page.click("#mic")
     page.wait_for_selector("body[data-state=STANDBY]")
     page.evaluate("play('../.cache/command.wav')")
     expect(page.locator("#power")).to_have_text("ON",timeout=90000)
@@ -156,8 +158,9 @@ with sync_playwright() as p:
     assert page.input_value("#name") == "Raju"
     context.set_offline(True)
     page.reload()
-    page.select_option("#setupEngine","offline")
-    page.click(".primary")
+    expect(page.locator("#setup")).to_be_hidden()
+    page.select_option("#speechEngine","offline")
+    page.click("#mic")
     page.wait_for_selector("body[data-state=STANDBY],body[data-state=ERROR_RECOVERY]")
     print("Offline", page.inner_text("#help"), errors, flush=True)
     assert page.get_attribute("body", "data-state") == "STANDBY"

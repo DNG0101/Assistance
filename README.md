@@ -31,3 +31,16 @@ actual English/multilingual Whisper inference, and real audio replay through
 Vosk. Tests cover wake expiry, command order, one-action rearming, no-wake
 rejection, language preservation and minimal preferences. Synthetic audio and
 mocked API results are not proof of real-world voice accuracy.
+
+## Wake reset and returning visits
+
+The name is requested only on first setup or when explicitly changed. A saved
+name opens the main dashboard directly; tap the microphone to begin a new
+browser session. A fresh wake name discards the previous partial command and
+starts a new four-second window, including repeated names in the same final
+recognition result. Only one action is accepted per utterance. Common
+misrecognitions such as “bulb of” are repaired only when a credible alternative
+explicitly confirms the same OFF instruction. Conflicting alternatives remain
+blocked. The offline replay uses a full named ON instruction for the baseline,
+plus short named ON and OFF fixtures, rather than inferring a missing direction
+from an unreliable short recording.

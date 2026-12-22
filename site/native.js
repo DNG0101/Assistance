@@ -34,6 +34,7 @@ export function nlpPower(value, names = []) {
   }
   if (/^(?:turn|switch|power) (?:it )?on$/.test(text)) return true
   if (/^(?:turn|switch|power) (?:it )?off$/.test(text)) return false
+  if (/^(?:shut off (?:the |my )?(?:bulb|light|lights|lamp)|shut (?:the |my )?(?:bulb|light|lights|lamp) off|shut it off)$/.test(text)) return false
   if (/^(?:బల్బ్|బల్బు|లైట్|దీపం) (?:ఆన్|ఆన్ చేయి|ఆన్ చేయండి|వెలిగించు)$/.test(text)) return true
   if (/^(?:బల్బ్|బల్బు|లైట్|దీపం) (?:ఆఫ్|ఆఫ్ చేయి|ఆఫ్ చేయండి|ఆర్పు|ఆపేయి|ఆపండి)$/.test(text)) return false
   if (/^(?:లైట్|బల్బ్|బల్బు|దీపం) (?:వేయి|వేయండి|వెలిగించండి)$/.test(text)) return true

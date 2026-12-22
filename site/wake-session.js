@@ -39,6 +39,7 @@ export class WakeSession{
     this.emit=emit
     this.deadline=this.baseDeadline=this.hardDeadline=this.activityUntil=this.wakeEnd=this.lastEnd=this.confirmUntil=-Infinity
     this.pending=[]
+    this.actions=0
     this.state='UNINITIALIZED'
     this.set('STANDBY')
   }
@@ -57,7 +58,21 @@ export class WakeSession{
     const fresh=words.filter(w=>w.start>=this.lastEnd-0.001)
     this.lastEnd=end
     if(!fresh.length)return 'Duplicate result ignored'
-    const count=wakePrefix(fresh,this.names,true)
+    // Split repeated wakes in one final result. Process in chronological
+    // order; stop after the first action, and never carry an old prefix
+    // through a new wake. Literal dictation must retain its spoken name.
+    const initial=wakePrefix(fresh,this.names,true)
+    if(!options.literalOnly&&!/^(type|write|dictate)\b/.test(phrase(fresh.slice(initial)))){
+      for(let i=Math.max(1,initial);i<fresh.length;i++){
+        if(!wakePrefix(fresh.slice(i),this.names,true))continue
+        const savedEnd=this.lastEnd,previous=this.actions
+        this.lastEnd=fresh[0].start-0.002
+        const result=this.final(fresh.slice(0,i),{...options,alternatives:[]})
+        if(this.actions!==previous){this.lastEnd=savedEnd;return result}
+        return this.final(fresh.slice(i),options)
+      }
+    }
+    const count=initial
     if(count){
       this.wakeEnd=fresh[count-1].end
       this.baseDeadline=this.deadline=this.wakeEnd+config.commandWindowSeconds
@@ -82,19 +97,33 @@ export class WakeSession{
     this.pending=[]
     const combined=prior.length&&body[0].start-prior.at(-1).end<=config.commandTailSeconds?[...prior,...body]:body
     let selected=literal||edit?null:firstPower(combined)
-    const eligible=(start,finish,seq)=>start<=this.baseDeadline+0.001&&finish<=this.hardDeadline+0.001&&contiguous(seq)
-    if(selected&&!eligible(selected.start,selected.end,combined.slice(selected.index,selected.index+selected.length)))selected=null
-    if(selected&&options.alternatives?.some(alt=>{
-      if(!good(alt.confidence))return false
+    const hypothesis=alt=>{
       const seq=timedSpeech(alt.text,alt.confidence,fresh[0].start,end)
       const skip=wakePrefix(seq,this.names,true)
-      const other=firstPower(seq.slice(skip))
-      return other!==null&&other.power!==selected.power
+      if(!!skip!==!!count)return null
+      return firstPower(seq.slice(skip))
+    }
+    const alternatives=(options.alternatives||[]).filter(a=>good(a.confidence))
+    if(!selected&&!literal&&!edit&&alternatives.length){
+      const repaired=combined.map(w=>({...w,word:/^(ball|bowl|well|bulbs)$/.test(w.word)?'bulb':w.word==='of'?'off':w.word}))
+      const changed=repaired.some((w,i)=>w.word!==combined[i].word)
+      const candidate=changed?firstPower(repaired):null
+      if(candidate&&alternatives.some(a=>hypothesis(a)?.power===candidate.power))
+        selected=candidate
+    }
+    const eligible=(start,finish,seq)=>start<=this.baseDeadline+0.001&&finish<=this.hardDeadline+0.001&&contiguous(seq)
+    if(selected&&!eligible(selected.start,selected.end,combined.slice(selected.index,selected.index+selected.length)))selected=null
+    if(selected&&alternatives.some(alt=>{
+      const other=hypothesis(alt)
+      if(other!==null)return other.power!==selected.power
+      const words=speechTokens(alt.text).map(normalizeSpeech)
+      return words.some(w=>unsafe.test(w))&&words.some(w=>/^(bulb|light|lights|lamp|on|off)$/.test(w))
     }))return 'Uncertain command; repeat the name and instruction'
     if(selected&&options.blocked&&!options.orderedEvidence)return 'Conflicting command ignored'
     if(selected){
       this.confirmUntil=-Infinity
       this.deadline=this.baseDeadline=this.hardDeadline=this.activityUntil=this.wakeEnd=-Infinity;this.pending=[]
+      this.actions++
       this.set('COMMAND_EXECUTED',selected.power)
       this.set('STANDBY')
       return (selected.power?'Bulb ON':'Bulb OFF')+' · Say the name again'
@@ -107,12 +136,14 @@ export class WakeSession{
         if(!confirmed){this.set('STANDBY');return 'Nothing to confirm'}
         edit.kind='clear';this.confirmUntil=-Infinity
       }else this.confirmUntil=-Infinity
+      this.actions++
       if(edit.kind!=='sleep')this.set('VOICE_ACTION',edit)
       this.set('STANDBY')
       return 'Voice action complete · Say the name again'
     }
     if(literal&&body.every(w=>good(w.conf))&&eligible(body[0].start,body.at(-1).end,body)){
       this.deadline=this.baseDeadline=this.hardDeadline=this.activityUntil=this.wakeEnd=-Infinity;this.pending=[]
+      this.actions++
       this.set('TRANSCRIBING',literal);this.set('STANDBY')
       return 'Added to notes · Say the name again'
     }

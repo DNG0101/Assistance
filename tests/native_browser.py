@@ -26,8 +26,8 @@ try:
             constructor(){window.mockSpeech=this;this.starts=0}
             start(){this.starts++;queueMicrotask(()=>this.onstart?.())}
             abort(){this.aborted=true}
-            emit(text,final=true,confidence=.9,index=0){
-              const result=[{transcript:text,confidence}]
+            emit(text,final=true,confidence=.9,index=0,alternatives=[]){
+              const result=[{transcript:text,confidence},...alternatives]
               result.isFinal=final
               const results=Array(index).fill(null).concat([result])
               this.onresult?.({resultIndex:index,results})
@@ -99,10 +99,34 @@ try:
         say("Raju bulb off",5)
         power("OFF")
         assert page.evaluate("Object.keys(JSON.parse(localStorage.getItem('assistance:/dist/'))).sort().join(',')==='name,speechLang'")
+        say("Raju bulb",6)
+        say("Raju",7)
+        say("off",8)
+        power("OFF")
+        say("bulb on",9)
+        power("ON")
+        say("Raju Raju bulb off",10)
+        power("OFF")
+        say("Raju bulb on",11)
+        power("ON")
+        page.evaluate("mockSpeech.emit('Raju bulb of',true,.9,12,[{transcript:'Raju bulb off',confidence:.85}])")
+        power("OFF")
         page.click("#mic")
         assert page.evaluate("mockSpeech.aborted===true")
         say("Raju bulb on",2)
         power("OFF")
+        page.reload()
+        expect(page.locator("#setup")).to_be_hidden()
+        expect(page.locator("#desk")).to_be_visible()
+        expect(page.locator("#title")).to_have_text("Raju")
+        assert page.input_value("#speechEngine")=="device"
+        page.click("#mic")
+        expect(page.locator("#status")).to_contain_text("Waiting")
+        say("Raju bulb on",0)
+        power("ON")
+        say("Raju bulb off",1)
+        power("OFF")
+        page.click("#mic")
         assert not errors, errors
         print("On-device default, 4-second adaptive wake, first command wins, one action, expiry, storage and restart: PASS")
         context.close()
